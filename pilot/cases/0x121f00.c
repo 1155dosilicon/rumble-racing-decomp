@@ -1,0 +1,2 @@
+typedef struct { float m[4][4]; } __attribute__((aligned(16))) M;
+void fn(M *m, float t, float n, float f, float w, float h) { float a = (n * w) / t; float b = (n * h) / t; asm { pand t0, zero, zero; lui t0, 0x3f80; sq t0, 0(a0); pextlw t0, t0, zero; sq t0, 0x10(a0); pextlw t1, zero, t0; sq t1, 0x20(a0); pextlw t1, t0, zero; sq t1, 0x30(a0) } m->m[0][0] = (2.0f * n) / (a + a); m->m[1][1] = (2.0f * n) / (b + b); m->m[2][2] = (f + n) / (f - n); m->m[3][2] = (-2.0f * (f * n)) / (f - n); m->m[2][3] = 1.0f; m->m[3][3] = 0.0f; }

@@ -1,0 +1,2 @@
+typedef struct { float x18; } R0; typedef struct { char p[0x18]; float w; } R; typedef struct { char p[0x74]; float a,b; char q[0x26]; unsigned char m; char r; float o; } E; typedef struct { char p[0x186b0]; R *t[256]; } P;
+float func_00129FE0(P *p, E *e, char *s) { float k = e->a * e->b; float sum = 0.0f; for (; *s; s++) { R *r = p->t[(unsigned char)*s]; if (r) { sum += k * (e->m == 0 ? r->w : e->o); } } return sum; }

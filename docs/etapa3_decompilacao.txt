@@ -1,0 +1,88 @@
+ETAPA 3: DECOMPILACAO COM BYTES IDENTICOS (progresso em PROGRESSO.txt)
+
+Metodo decidido: so conta o C que produz exatamente os bytes do disco. Sem atalhos: nunca mascare, nunca
+edite ferramentas para "passar", nunca inclua bytes do jogo em forma de tabela ou de asm .word.
+
+CICLO POR UNIDADE
+  1. python3 tools/show.py --list F03          funcoes da faixa e o que ja esta feito
+  2. python3 tools/show.py 0x1237b0            assembly, pseudocodigo, quem chama, dicas
+  3. Escreva pilot/wip/F03/tu_XXXXXXXX.c       (XXXXXXXX = endereco da primeira funcao, 8 digitos maiusculos)
+  4. .venv/bin/python tools/match.py pilot/wip/F03/tu_XXXXXXXX.c     compara e mostra as diferencas
+  5. .venv/bin/python tools/match.py --promote pilot/wip/F03/tu_XXXXXXXX.c
+     Se tudo bater, move para src/ e atualiza PROGRESSO.txt. So assim algo entra em src/.
+
+NOMES
+  Funcoes: func_XXXXXXXX. Dados: D_XXXXXXXX. Sempre com o endereco real, 8 digitos maiusculos: a
+  verificacao resolve as relocacoes pelo nome, e nome errado aparece como diferenca.
+  Runtime chamada pelo compilador: fptoui = 0x1200A8 (cast de float para inteiro sem sinal). Se aparecer
+  "simbolo sem endereco" para outra rotina, ache o endereco no assembly e anote nas notas da faixa.
+
+FLAGS (fixas, em tools/mwobj.py): mwcps2-2.4-001213, -O4,p -sdatathreshold 4096
+
+COMO O COMPILADOR SE COMPORTA (tudo medido contra esta ROM)
+  Alocacao entre funcoes. Se a funcao chamada e static e esta definida ANTES no mesmo arquivo, o chamador
+    conhece os registradores dela e mantem temporarios ($a0-$a3, $t*, $v1) vivos durante a chamada.
+    Sinal no alvo: temporario lido depois de jal, ou funcao que chama outra sem salvar $s*. Sem static a
+    alocacao nao acontece. tools/show.py avisa. Por isso funcoes vizinhas costumam ir no mesmo arquivo.
+    Toda funcao que chama uma static tem de estar no mesmo arquivo dela: isso revela as fronteiras dos
+    arquivos originais. Quando precisar juntar, traga a unidade de src/ de volta para wip e junte.
+  Inline. "inline int f(void) {...}" some no codigo. Sinal: recarga de um global que ja estava em
+    registrador; xor + sltiu antes de um beqz (retorno booleano de funcao inline); blocos repetidos.
+    Nao use "static" em helper inline: ele seria emitido como funcao. Funcao pequena repetida no alvo e
+    quase sempre inline.
+  $gp ou lui. O tamanho no extern decide: ate 4096 bytes vai por $gp. "extern T x[8]" = $gp;
+    "extern T x[]" = lui/addiu. Se o alvo usa lui em algo pequeno, declare sem tamanho.
+  Registradores. A ordem das declaracoes muda a alocacao. Tente trocar a ordem, separar a declaracao da
+    atribuicao, introduzir ou eliminar variavel temporaria. "$s1 trocado com $s2" e so ordem.
+  Comparacoes. "if (g > 1)" e "if (g >= 2)" geram codigo diferente. Teste a forma equivalente. "x == 0 ?
+    a : b" nao e igual a "x ? b : a". slti $at aparece conforme a forma do teste.
+  Incremento. "if (++x == y)" gera dsll32/dsra32 em vez de recarregar: o valor com sinal vem do registrador.
+  Argumentos EABI. Inteiros: $a0-$a3, $t0-$t3. Floats: $f12-$f19, numerados a parte dos inteiros. Um
+    float nao ocupa registrador inteiro. Argumentos unsigned char geram andi 0xFF logo no comeco.
+  Asm. Instrucoes VU0, MMI, lq/sq explicitos e mfc0 entram em asm inline. Duas formas:
+       asm void f(int *a) { lqc2 vf9, 0(a1); ...; jr ra; nop }         funcao inteira
+       asm { .set noreorder; ...; }                                    bloco, sem o escalonador mover
+    "pand t0, zero, zero" etc. dentro de C aparecem em funcoes com matriz; repare em lq/sq com $t0.
+  Laco curto. O compilador poe nops em lacos de ate 6 instrucoes: isso vem sozinho, nao escreva nop.
+  Laco desenrolado. Um laco "i < 0x400; i++" pode virar passos de 2. Escreva o laco simples.
+  Constantes float. Alvo 0x3B83126E e nao ...6F: use o decimal exato, por exemplo 0.0039999997f.
+  Copia de struct de 16 bytes com aligned(16) vira lq/sq.
+
+DADOS
+  Nao declare strings nem tabelas no C: "extern char D_001E8910[];" e use o endereco. Literal de string vai
+  para uma secao que nao tem endereco; a verificacao recusa.
+  switch com tabela: o MW gera a tabela em .rodata. Ponha no fonte /* @rodata 0x1E8660 */ com o endereco
+  da tabela (jtbl_001E8660 no assembly). Os bytes gerados caem sobre os do disco; se forem outros, o
+  SHA-1 da build acusa. Com mais de um switch na unidade, a .rodata junta as tabelas na ordem do codigo.
+  Variavel static: declare extern D_XXXXXXXX.
+
+PSEUDOCODIGO
+  tools/show.py usa build/ghidra_r5900: Ghidra direto sobre o executavel original, com a extensao
+  ghidra-emotionengine-reloaded. Le EABI, 64 e 128 bits e VU0 (_lqc2, _vadd, _sqc2). Serve para ler a logica;
+  o assembly manda. O REA continua recusando o R5900.
+  build/ghidra e o pseudocodigo antigo, do REA sobre uma copia alterada do executavel (tools/make_analysis_elf.py).
+  Errado nele: 64 e 128 bits, MMI, dsll32, EABI e VU0; 187 de 1.607 funcoes saem cortadas. So e usado como reserva.
+
+TIPOS
+  Por enquanto cada unidade define os seus. A consolidacao em include/ vem depois: nao crie headers
+  compartilhados agora, para os agentes nao pisarem uns nos outros.
+
+REGRA DE TEMPO
+  Maximo de cerca de 10 tentativas por funcao. Sem progresso, deixe o melhor C em pilot/wip/<FAIXA>/, anote
+  em progresso/notas_<FAIXA>.txt o que falta e siga. Funcao acima de 600 instrucoes fica para o fim.
+
+REFAZER TUDO A PARTIR DE UM DISCO EXTRAIDO
+  bash tools/setup_pilot.sh
+  .venv/bin/python -m splat split config/rumble.yaml
+  python3 tools/classify_functions.py
+  python3 tools/make_analysis_elf.py   (depois exporte com decompile_all do REA, faixa 0x1201f0-0x1d7fff)
+  <ghidra>/support/analyzeHeadless /tmp/gp rumble -import disc/SLUS_201.74 -processor r5900:LE:32:default \
+    -scriptPath tools -postScript ExportPseudo.java $PWD/build/ghidra_r5900 0x001201f0 0x001d8000
+  .venv/bin/python tools/build.py
+
+EM ABERTO
+- C ou C++: ha chamadas com forma de vtable (lw v0, 0xC(s2); lw v0, 4(v0); jalr v0). Struct em C gera o
+  mesmo codigo. Se algo so bater como C++, anote.
+- O valor real de -sdatathreshold nao esta provado: 1024 e 4096 deram o mesmo; 65535 quebrou.
+- Fronteiras: splat acha 1.641 funcoes no jogo, Ghidra 1.607; nao conciliado.
+- Dados a partir de 0x1D8000 seguem binarios; microcodigo VU nao examinado.

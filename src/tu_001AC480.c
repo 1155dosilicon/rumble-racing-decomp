@@ -1,0 +1,2 @@
+extern int D_001ECE18,D_001ECE1C;void func_001AC4C0(int);void func_001AC620(int);
+void func_001AC480(void){if(D_001ECE18>=0){func_001AC4C0(D_001ECE18);func_001AC620(D_001ECE1C);D_001ECE18=-1;D_001ECE1C=-1;}}

@@ -1,0 +1,39 @@
+13f86a2d618f0dbe67179d349625345eabf9b46450295cb4c904e49f6aff85af  tools/wibo
+6f215bcca5bc11028dd358b1b4c34d69020e35516de2c81a88cc627ede6683b3  tools/compilers/mwcps2-2.4-001213/asm_r5900_elf.exe
+98d3fb6fc362c6b28208e1cc05ff25e32b7c78ffca0c3114cde5392a67c06294  tools/compilers/mwcps2-2.4-001213/mwccps2.exe
+bd9415ab11f4aef42c372e8547a8303b02464b59549745be597cf09e460737e8  tools/compilers/mwcps2-2.4-001213/LMGR326B.DLL
+9d161412e67bb96d3b0c6f75b89eb9ebc2b7601215cbd2565c6cb814c40e2737  tools/compilers/mwcps2-2.4-001213/mwldps2.exe
+cf78f32244ad6b5a716589403663030de9cb604f4027d0a3da92de2a91506d83  tools/compilers/mwcps2-2.3-991202/LMGR326B.dll
+0553857c9391ba6f550c846869d1b7491c5c13c72e12812d75d59fe54d4316fb  tools/compilers/mwcps2-2.3-991202/asm_r5900_elf.exe
+cb17a8aaa62dd423c6d8aeced465446b3802d523e36b3e9259aaab0727e3a9e7  tools/compilers/mwcps2-2.3-991202/mwccmips.exe
+6f215bcca5bc11028dd358b1b4c34d69020e35516de2c81a88cc627ede6683b3  tools/compilers/mwcps2-2.3.3-000906/asm_r5900_elf.exe
+6375fd27814a1cb7eddbc229ecbd15b57d83562f95be23804f0a06ad4814e2df  tools/compilers/mwcps2-2.3.3-000906/mwccps2.exe
+bd9415ab11f4aef42c372e8547a8303b02464b59549745be597cf09e460737e8  tools/compilers/mwcps2-2.3.3-000906/LMGR326B.DLL
+9d161412e67bb96d3b0c6f75b89eb9ebc2b7601215cbd2565c6cb814c40e2737  tools/compilers/mwcps2-2.3.3-000906/mwldps2.exe
+colorama==0.4.6
+crunch64==0.6.2
+intervaltree==3.1.0
+n64img==0.3.3
+pygfxd==1.0.5
+pylibyaml==0.1.0
+pypng==0.20220715.0
+PyYAML==6.0.3
+rabbitizer==1.16.2
+sortedcontainers==2.4.0
+spimdisasm==1.42.4
+splat64==0.50.1
+tqdm==4.67.1
+71e10c2c99c42a7f8b9255a9a5c429d134cb692b13a642a2e2918726132dfede  tools/binutils/mips-ps2-decompals-addr2line
+e5f69e21b95edc2abb6b59e6ce3a3e7ed607dc637da93bb4c87f515d5801a39a  tools/binutils/mips-ps2-decompals-ar
+4c69f3ff50f8d0fbd5c6d23aa04ebee32350c0f6ae290aa4afbd053edcceb29e  tools/binutils/mips-ps2-decompals-as
+265fb5b193a2f29d3e465f61c1b47fa8bb756e6a623a3daa0822fe6ae7ca83de  tools/binutils/mips-ps2-decompals-c++filt
+d56eb2ebd669fc78d8b00c5d4c9762e609b49f011018825d5f5a5b2ea86c7bdc  tools/binutils/mips-ps2-decompals-elfedit
+c2c8310f716897dc97f135ab38c6f0cba7227b819935c9b33fc07595c87b20e4  tools/binutils/mips-ps2-decompals-ld
+94dc099cccc3b14946fdf47c008b2340c4f8bbc149aabb258acb394ca6cdc8b8  tools/binutils/mips-ps2-decompals-nm
+2e4fdc218ede48b3fa499325cfeac288562761d5dadcdfa1f1fc53fef8b86f88  tools/binutils/mips-ps2-decompals-objcopy
+f069cae577c24914a9fbaa2b6426cb40d965d6e6e8e2f81834bd29f51d8369ff  tools/binutils/mips-ps2-decompals-objdump
+d9a2b7fa37449021dcf7dde69ef1c4b778071005de486bace73943468587f224  tools/binutils/mips-ps2-decompals-ranlib
+76382e16bf59e01d9a4a9d102d4120faf60c84821d3fd4a9f93e70dc445213bc  tools/binutils/mips-ps2-decompals-readelf
+899cffb34371d0cb981a987789057682f4839c93b24fae39045a8fb72851dc3c  tools/binutils/mips-ps2-decompals-size
+1bda512ba40b0f44758597a06633c461cf95d9ec6cf6af16876df3dcdc97fed3  tools/binutils/mips-ps2-decompals-strings
+fce5d577f2ed6bb8bdb61028d44c5b6be87187b55230e1bb41eccb0053cbbf76  tools/binutils/mips-ps2-decompals-strip

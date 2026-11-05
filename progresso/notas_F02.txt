@@ -1,0 +1,11 @@
+F02 notas (em andamento)
+Sem match ainda (melhor C em pilot/wip/F02):
+- func_0012B980: 2/47. Falta sb no delay slot de jal e move a0 antes. ~15 variantes sem efeito.
+- func_00127DB0: 4/26. Inline bool chega perto; r->a usa $v0 e r->b usa $t0 (copy prop parcial).
+- func_00129EE0: 13/62. found precisa ser unsigned char (daddiu 1), falta ordem c/ch/found.
+- func_0012C270: 4/5. Alvo usa $v1 em vez de $v0 para o global; causa desconhecida.
+- func_0012B190: 28/58, func_0012B700: 24/64: alvo evita $v0 nos temporarios (mesmo sintoma de C270).
+- func_0012D560: 7/18 ($a1/$a2 trocados), func_0012DF20: 10/18 ($a0/$a1/$a2 rotacionados).
+- func_0012E9C0: 24/86 (s0/s1/s2 rotacionados: alvo i=s0 hi=s1 l=s2).
+- func_0012BBD0: 10/191 (so registradores float no caso 4).
+- func_0012EB50: 44/104; func_0012C860: 17/52.

@@ -1,0 +1,33 @@
+# Divisao do segmento principal. A entrada e a ROM extraida do disco por tools/extract_disc.py.
+name: Rumble Racing (USA)
+sha1: 2f9c232f9825155dc68fc39323a8c51ae43ef7dc
+options:
+  basename: rumble
+  base_path: ..
+  target_path: disc/SLUS_201.74.rom
+  platform: ps2
+  compiler: MWCCPS2
+  asm_path: asm
+  src_path: src
+  build_path: build
+  asset_path: build/assets
+  ld_script_path: build/rumble.ld
+  symbol_addrs_path: config/symbol_addrs.txt
+  undefined_funcs_auto_path: build/undefined_funcs_auto.txt
+  undefined_syms_auto_path: build/undefined_syms_auto.txt
+  gp_value: 0x1F16F0
+  find_file_boundaries: false
+  use_legacy_include_asm: false
+  section_order: [".text", ".data", ".rodata", ".bss"]
+  ld_bss_is_noload: true
+  subalign: null
+segments:
+  - name: main
+    type: code
+    start: 0x0
+    vram: 0x100000
+    bss_size: 0x5C080
+    subsegments:
+      - [0x0, asm, main_text]
+      - [0xD8000, bin, main_data]
+  - [0xEEF80]

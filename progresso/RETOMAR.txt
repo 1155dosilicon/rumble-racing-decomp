@@ -1,0 +1,109 @@
+RUMBLE RACING: COMO RETOMAR (escrito em 2026-11-05 03:30; o numero atual sai de python3 tools/progress.py)
+
+ESTADO VERIFICADO
+  Jogo: 700 de 1641 funcoes, 21.296 de 188.292 instrucoes (11,3%). 542 unidades em src/.
+  tools/build.py rodado duas vezes no projeto: ROM e ELF IGUAL, SHA-1 do disco 877be266.
+  Nenhum agente rodando. Repositorio privado: github.com/1155dosilicon/rumble-racing-decomp, branch main.
+
+MUDOU NESTA SESSAO
+  - O Ghidra direto le o R5900. tools/show.py agora usa build/ghidra_r5900 (1.629 funcoes, sem "bad instruction").
+    O pseudocodigo antigo fica de reserva. Para refazer: docs/etapa3_decompilacao.txt, secao REFAZER TUDO.
+  - O REA continua recusando o ELF original (architecture_unsupported).
+  - Padroes novos de compilador: progresso/notas_F21.txt.
+
+FALTA ARRUMAR
+  - So F02 e F21 tem notas. Os demais arquivos em wip nao explicam o que falta: use a lista abaixo e o match.py.
+  - O build conta 695 funcoes em C e o progress.py conta 700. A diferenca nao foi investigada e nao afeta o IGUAL.
+
+PROXIMOS PASSOS, NA ORDEM
+  0. Todas as faixas estao livres em progresso/faixas.tsv: marque a faixa ao pegar.
+  1. Ganhos rapidos: as funcoes do inicio da lista abaixo. Uma unidade so e promovida com todas as funcoes iguais.
+  2. Terminar a F21: 18 funcoes restantes, quase todas grandes (func_001C3070, func_001C51F0, func_001C6A90...).
+  3. Faixas livres, comecando pelas funcoes pequenas: F04 a F09, F11 a F17, F19 e F22.
+
+AGY (GEMINI)
+  Com 5 agentes o Vertex respondeu 429 sem parar; na ultima meia hora chegou a 13 respostas para 41 erros a cada 10 min.
+  Cada agente cai depois de 8 tentativas seguidas. Se voltar a usar: no maximo 2 subagentes e faixas combinadas antes.
+
+FERRAMENTAS
+  Ghidra com extensao R5900: ~/.local/opt/ghidra_12.1.4_PUBLIC.
+  PS2Recomp: ~/Downloads/PS2Recomp. Aceita ELF e traduz cada instrucao R5900 para C++ literal
+    (ctx->r4 = ADD32(ctx->r4, 0X20)). Nao gera C legivel nem casa bytes, entao nao ajuda a etapa 3. So li o README;
+    nao foi compilado nem testado. Pode servir nas etapas 4 e 5 como referencia de comportamento: por exemplo, rodar o
+    jogo recompilado e comparar com o nosso C. Licenca GPL: a mesma regra do PLANO vale aqui, so a ideia, sem copiar codigo.
+  decomp-permuter: nao instalado. Ajudaria nos casos de registradores trocados.
+
+ARQUIVOS EM pilot/wip, DO MAIS PERTO DE CASAR AO MAIS LONGE (diferentes/total de instrucoes; levantamento de 2026-11-05 03:27)
+     2/93   func_001A7F90 F18/tu_001A7C00.c
+     4/126  func_00167A20 F10/tu_00167A20.c
+     5/129  func_001C2A60 F21/tu_001C2A60.c
+     2/47   func_0012B980 F02/func_0012B980.c
+    11/191  func_0012BBD0 F02/tu_0012BBD0.c
+     4/69   func_001AA4F0 F18/tu_001A9E70.c
+    15/192  func_001BD7D0 F20/tu_001BD7D0.c
+     2/23   func_001A78D0 F18/tu_001A78D0.c
+     8/78   func_001A7CF0 F18/tu_001A7C00.c
+    21/189  func_00130C30 F03/tu_00130C30.c
+    11/98   func_0016DFE0 F10/tu_0016DFE0.c
+     7/57   func_001AE570 F18/tu_001AE570.c
+     6/47   func_001D5780 F23/tu_001D5780.c
+     4/31   func_001A7E30 F18/tu_001A7C00.c
+    12/85   func_00125420 F01/tu_00125420.c
+    19/129  func_001260B0 F01/tu_001260B0.c
+    13/83   func_001A9E70 F18/tu_001A9E70.c
+    11/69   func_001D2380 F23/tu_001D2380.c
+    36/220  func_00133DA0 F03/tu_00133DA0.c
+    12/67   func_0016D9D0 F10/tu_0016D9D0.c
+    15/83   func_001A7770 F18/tu_001A7770.c
+     9/46   func_001D3F40 F23/tu_001D3F40.c
+     9/42   func_001D24A0 F23/tu_001D24A0.c
+    45/207  func_00136440 F03/tu_00136440.c
+    14/62   func_00129EE0 F02/tu_00129EE0.c
+    14/61   func_001D2D70 F23/tu_001D2D70.c
+     6/24   func_00125580 F01/tu_00125580.c
+    18/69   func_00125300 F01/tu_00125300.c
+     9/33   func_001D0AE0 F23/tu_001D0AE0.c
+    24/86   func_0012E9C0 F02/tu_0012E9C0.c
+    17/52   func_0012C860 F02/tu_0012C860.c
+    12/36   func_001D1C60 F23/tu_001D01A0.c
+    10/28   func_00169FC0 F10/tu_00169FC0.c
+    10/25   func_001D66F0 F23/tu_001D66F0.c
+    33/81   func_001268E0 F01/tu_001268E0.c
+    31/74   func_0016BA20 F10/tu_0016BA20.c
+    11/26   func_00127DB0 F02/tu_00127DB0.c
+    44/104  func_0012EB50 F02/tu_0012EB50.c
+    32/74   func_001272E0 F01/tu_001272E0.c
+    28/64   func_0012B700 F02/tu_0012B700.c
+    55/119  func_001D2600 F23/tu_001D2600.c
+    15/32   func_001D2970 F23/tu_001D2970.c
+    28/58   func_0012B190 F02/tu_0012B190.c
+    66/129  func_001ABB80 F18/tu_001ABB80.c
+    35/66   func_001D5E30 F23/tu_001D5E30.c
+    20/37   func_001D0C80 F23/tu_001D0C80.c
+    62/107  func_00135B70 F03/tu_00135B70.c
+    51/86   func_001D2A90 F23/tu_001D2A90.c
+    53/89   func_0016B790 F10/tu_0016B790.c
+    69/109  func_0016CF00 F10/tu_0016CF00.c
+    68/101  func_001AB860 F18/tu_001AB860.c
+    35/51   func_001201F0 F01/tu_001201F0.c
+    77/108  func_001CFAA0 F23/tu_001CFAA0.c
+    53/73   func_001CF970 F23/tu_001CF970.c
+    60/81   func_00167730 F10/tu_00167730.c
+     6/8    func_001D2A70 F23/tu_001D2A70.c
+    32/42   func_001CED60 F23/tu_001CED60.c
+    43/55   func_001D7540 F24/tu_001D7540.c
+    79/101  func_00125F30 F01/tu_00125F30.c
+    59/74   func_001D4440 F23/tu_001D4440.c
+     4/5    func_0012C270 F02/tu_0012C270.c
+    46/57   func_001221A0 F01/tu_001221A0.c
+    84/103  func_001239C0 F01/tu_001239C0.c
+   120/136  func_00125620 F01/tu_00125620.c
+    61/68   func_001A7650 F18/tu_001A7650.c
+    36/40   func_001A75A0 F18/tu_001A75A0.c
+    95/102  func_00125B50 F01/tu_00125B50.c
+   145/155  func_001C4E90 F21/tu_001C4E90.c
+    60/64   func_0016A380 F10/tu_0016A380.c
+   112/117  func_001D4D40 F23/tu_001D4D40.c
+    34/35   func_001D0B90 F23/tu_001D0B90.c
+     2/2    func_001CF040 F23/tu_001CF040.c
+     -/-    F10/tu_0016D0A0.c  (nao compila: my_atan2 emitida como funcao)

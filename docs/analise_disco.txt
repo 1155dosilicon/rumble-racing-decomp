@@ -1,0 +1,25 @@
+ANALISE DO DISCO (medida em 2026-11-04; estimativas marcadas)
+
+Imagem       /home/eli/ai/Rumble Racing/Rumble Racing (USA).bin (MODE2/2352, com .cue)
+Executavel   SLUS_201.74, 979.560 bytes, carregado em 0x100000, entrada em 0x100008, gp 0x1F16F0
+SHA-1 ELF    877be26612f103fb7b9a42ec9329753c3f23921b
+SHA-1 ROM    2f9c232f9825155dc68fc39323a8c51ae43ef7dc (segmento principal, filesz 0xEEF80, memsz 0x14B000)
+Disco        criado em 2001-03-21; 71 arquivos (lista em disc/file_list.txt)
+
+Compilador   .comment diz "MW MIPS C Compiler (2.4.1.01)" (Metrowerks). Nao testado.
+             A string pode enganar: o projeto do SOCOM II tem a mesma e usa outra versao.
+Candidatos   anteriores a data do disco, em github.com/decompme/compilers (platforms/ps2):
+             mwcps2-2.3-991202, mwcps2-2.3.3-000906, mwcps2-2.4-001213 (mais provavel, deducao)
+Referencia   github.com/dabdavis/socom2-decomp: mesma string, outra epoca; usa wibo em vez de wine
+
+Codigo       cerca de 864 KB, 0x100000 a 0x1D8000 (fim estimado pela densidade de `jr ra`)
+Funcoes      1.931 achadas por `jal`, 1.652 com fim claro; o total real deve ser maior. Inclui o SDK.
+Float e VU0  623 funcoes usam float; 200 usam VU0, a maioria entre 0x130000 e 0x16FFFF
+Microcodigo  cerca de 11,5 KB a partir de 0x1D8740 (estimativa)
+Simbolos     nenhum
+Overlays     nenhum arquivo de codigo separado; falta confirmar que os dados nao trazem codigo
+Linguagem    C ou C++: nao determinado
+
+Dados        containers proprios por pista: TRK, AV, AV2, LSC (cabecalho "ipum"), FLM
+             GLBLDATA.PS2 (28,8 MB). Audio em MODULES/AUDIO.IRX. Nao usa CRI/ADX nem AFS.
+Replay       ha textos de replay no executavel; pode servir para validar a fisica (nao confirmado)

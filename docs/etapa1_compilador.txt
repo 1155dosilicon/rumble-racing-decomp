@@ -1,0 +1,44 @@
+ETAPA 1: COMPILADOR (verificada em 2026-11-04)
+
+Resultado   mwcps2-2.4-001213 (mwccps2.exe) com -O4,p
+            32 de 35 funcoes iguais ao executavel. Criterio do plano: 15. Passou.
+            Contagem util: 31 de 33. 0x1077e0 (3 instrucoes) e 0x119910 estao na faixa do SDK, feita
+            por outro compilador; o acerto em 0x1077e0 nao prova nada.
+Reproduzir  .venv/bin/python tools/run_pilot.py   (saida em pilot/results/matrix.tsv)
+Comparacao  byte a byte; campos com relocacao (jal, %hi/%lo, %gprel) mascarados nos dois lados.
+
+Por que 2.4
+- Grava no .comment exatamente "MW MIPS C Compiler (2.4.1.01)", igual ao disco. A 2.3 e a 2.3.3
+  gravam "2.3.1.01".
+- 0x1b7c10 (desenrolamento de laco) so bate na 2.4; a 2.3.3 nao desenrola.
+- Nenhum caso bate na 2.3.3 e falha na 2.4. A 2.3 falha em 13 casos que a 2.4 acerta.
+- A separacao 2.3.3 x 2.4 pelos bytes depende de UM caso; o .comment e a segunda evidencia.
+
+Por que -O4,p
+- 10 casos so batem com ,p (velocidade): sem ele somem desenrolamento e nops de laco curto.
+
+Falham ainda (C provavelmente errado; nao ha caso que aponte outro compilador)
+  0x119910  faixa do SDK (marca GCC): nao era para bater com o MW
+  0x121f00  so a ordem de 3 instrucoes, de 37; mistura C e asm
+  0x1532a0  provavel bloco asm com lq/sq
+
+Sintaxe util
+  Asm inline: "asm void fn() { ...; jr ra; nop }" ou "asm { .set noreorder; ... }" (senao o
+  escalonador move instrucoes para o delay slot). VU0 entra assim.
+  Condicao: "if (g > 1)" e "if (g >= 2)" geram codigo diferente; ternario com "x == 0" nao e
+  igual a "!x"; a ordem das declaracoes muda os registradores.
+
+Runtime
+  O MW chama fptoui sozinho em cast de float para inteiro sem sinal; esta em 0x1200A8.
+
+Marcas no codigo
+  MW (jogo):       sq $ra, e move de registrador como "paddub rd, rs, $zero"
+  Outro (SDK/libs): sd $ra, e move como "daddu rd, rs, $zero"; provavelmente GCC (nao testado)
+  Laco curto recebe nops: contorno do compilador para o defeito de laco curto do R5900.
+
+Limites
+- Os casos iguais tem ate 29 instrucoes. O maior teste, 0x12b980 (47), ficou com 2 fora de ordem
+  (pilot/wip/). Nenhuma funcao acima de 50 instrucoes foi testada; 442 funcoes do jogo tem mais de
+  100 e somam 79% das instrucoes.
+- C++ ainda nao foi testado: todo caso e C. As assinaturas sugerem metodos (this em a0).
+- O SDK nao foi testado: nenhum caso compila codigo com a marca GCC.

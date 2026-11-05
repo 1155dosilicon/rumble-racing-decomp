@@ -1,0 +1,26 @@
+=== Faixa F21 (0x001BF100 a 0x001C71D0) ===
+
+Unidades promovidas para src/:
+- src/tu_001BF100.c: func_001BF100, func_001BF180, func_001BF1D0 (IGUAL)
+- src/tu_001BF5E0.c: func_001BF5E0 (IGUAL)
+- src/tu_001BFE10.c: func_001BFE10, func_001BFE50 (IGUAL)
+- src/tu_001C03E0.c: func_001C03E0, func_001C0410, func_001C0440 (IGUAL)
+
+Arquivos em pilot/wip/F21/:
+- pilot/wip/F21/tu_001C0530.c:
+  * func_001C0770, func_001C0790, func_001C07A0: IGUAL
+  * func_001C0530: em ajuste ($s1/$s2 trocados na ordem de declaracao e soma com 0x70000000 usando $at via aritmetica de ponteiro).
+
+Faixa assumida pelo Claude em 2026-11-05 (estado "claude" em faixas.tsv). pilot/wip/F21 ficou vazio.
+Padroes que casaram nesta faixa:
+- Copia de $v0 para $s0 seguida de andi $v0: "int r = f(); if ((unsigned char)r == 0) {...} else {...} return r;".
+  A forma com return dentro do if nao casa.
+- sltiu $at em vez de $v0: escreva "x > 0x3FF", nao "x >= 0x400".
+- Ponteiro avancando antes do contador no laco: "for (i = 0; i < p[0]; i++) ... p[i + 1]".
+- $a1 inesperado antes de uma chamada: costuma ser mais um argumento (func_0012C340(a, g->x608)).
+- Helper inline que muda $s1/$s2 trocados: tente escrever o trecho direto na funcao.
+- Pendente: func_001C4CA0 e as maiores (func_001C3070, func_001C51F0).
+- pilot/wip/F21/tu_001C2A60.c: func_001C2A60 com 5/129 diferentes, so na preparacao de func_00120330: o alvo usa $v1 para xori e
+  $s4 (nao $a0) em &arr[D_001F4B90]. Testados helper inline, variavel local e ordem das atribuicoes.
+- pilot/wip/F21/tu_001C4E90.c: func_001C4E90 com a logica certa, mas 145/155 diferentes (escalonamento). Ctx tem 0xC0 bytes em G+0x280.
+  Provavel inline: "valor | 0x160" e o par sd + ld/or/sd em xB0 parecem helpers, e 0x7000 entra por $a2 antes do or.

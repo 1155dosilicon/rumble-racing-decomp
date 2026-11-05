@@ -1,0 +1,49 @@
+PROGRESSO DA DECOMPILACAO (gerado por tools/progress.py; nao editar)
+Atualizado: 2026-11-05 03:32:11
+
+Jogo: 700 de 1641 funcoes, 21296 de 188292 instrucoes (11.3%)
+
+COMO RETOMAR
+1. Leia docs/etapa3_decompilacao.txt.
+2. Veja a tabela abaixo; o trabalho inacabado esta em pilot/wip/<FAIXA>/ e progresso/notas_<FAIXA>.txt.
+3. Confira tudo: .venv/bin/python tools/build.py (tem de dar IGUAL duas vezes).
+
+FAIXA  INICIO    FIM        ESTADO      FUNCOES         INSTRUCOES
+F01    0x1201f0  0x127c90   livre        105/133      3656/7848     46.6%
+F02    0x127c90  0x12fad0   livre         91/123      2292/8080     28.4%
+F03    0x12fad0  0x137600   livre         46/59       2352/7884     29.8%
+F04    0x137600  0x13f150   livre          0/24          0/7892      0.0%
+F05    0x13f150  0x146c30   livre          0/27          0/7864      0.0%
+F06    0x146c30  0x14f3a0   livre          1/68          8/8668      0.1%
+F07    0x14f3a0  0x156f50   livre          2/71         24/7916      0.3%
+F08    0x156f50  0x15e9f0   livre          1/68         12/7848      0.2%
+F09    0x15e9f0  0x166cb0   livre          2/88         32/8368      0.4%
+F10    0x166cb0  0x16f010   livre         61/94       1844/8408     21.9%
+F11    0x16f010  0x177140   livre          1/53         12/8268      0.1%
+F12    0x177140  0x17ed20   livre          0/53          0/7928      0.0%
+F13    0x17ed20  0x186ab0   livre          1/41         12/8036      0.1%
+F14    0x186ab0  0x18fa40   livre          0/31          0/9188      0.0%
+F15    0x18fa40  0x197e60   livre          0/6           0/8456      0.0%
+F16    0x197e60  0x19fa20   livre          0/12          0/7920      0.0%
+F17    0x19fa20  0x1a7560   livre          0/66          0/7888      0.0%
+F18    0x1a7560  0x1af2d0   livre        117/149      2588/8028     32.2%
+F19    0x1af2d0  0x1b7610   livre          1/51         16/8400      0.2%
+F20    0x1b7610  0x1bf100   livre         67/83       3048/7868     38.7%
+F21    0x1bf100  0x1c71d0   livre         63/81       1832/8244     22.2%
+F22    0x1c71d0  0x1ced00   livre          1/73         12/7884      0.2%
+F23    0x1ced00  0x1d67a0   livre        124/166      3140/7848     40.0%
+F24    0x1d67a0  0x1d8000   livre         16/21        416/1560     26.7%
+
+EM ABERTO: 70 arquivos em pilot/wip
+
+ULTIMAS UNIDADES CASADAS (total 529; lista em progresso/casadas.log)
+2026-11-05 02:54:02	tu_001C2550.c	21 instrucoes	func_001C2550,func_001C25A0
+2026-11-05 02:54:03	tu_001C19F0.c	6 instrucoes	func_001C19F0,func_001C1A00,func_001C1A10
+2026-11-05 02:54:03	tu_001C1F10.c	6 instrucoes	func_001C1F10,func_001C1F20,func_001C1F30
+2026-11-05 02:54:03	tu_001C2A50.c	2 instrucoes	func_001C2A50
+2026-11-05 02:54:03	tu_001C5120.c	49 instrucoes	func_001C5120,func_001C5160
+2026-11-05 02:54:03	tu_001C5BB0.c	14 instrucoes	func_001C5BB0
+2026-11-05 02:54:03	tu_001C6750.c	38 instrucoes	func_001C6750,func_001C67A0
+2026-11-05 02:54:40	tu_001C4CA0.c	28 instrucoes	func_001C4CA0
+2026-11-05 02:55:31	tu_001C5BB0.c	158 instrucoes	func_001C5BB0,func_001C5BF0
+2026-11-05 02:55:54	tu_001C4D10.c	94 instrucoes	func_001C4D10
