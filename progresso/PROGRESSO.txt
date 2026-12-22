@@ -4,7 +4,7 @@ Atualizado: 2026-11-05 03:32:11
 Jogo: 700 de 1641 funcoes, 21296 de 188292 instrucoes (11.3%)
 
 COMO RETOMAR
-1. Leia docs/etapa3_decompilacao.txt.
+1. Leia docs/decomp/etapa3_decompilacao.txt.
 2. Veja a tabela abaixo; o trabalho inacabado esta em pilot/wip/<FAIXA>/ e progresso/notas_<FAIXA>.txt.
 3. Confira tudo: .venv/bin/python tools/build.py (tem de dar IGUAL duas vezes).
 

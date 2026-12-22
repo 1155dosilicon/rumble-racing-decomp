@@ -1,10 +1,32 @@
-# Nada do jogo entra no repositorio
+# Nada do jogo entra no repositorio: disco, executavel, modulos, dados e saves
 disc/
-asm/
-build/
+mc0/
+mc1/
 *.bin
+*.cue
 *.iso
+*.chd
+*.img
 *.elf
+*.rom
+*.IRX
+*.FLM
+*.TRK
+SLUS_*
+
+# Gerado a partir do jogo
+asm/
+recomp/output/
+recomp/build/
+*.gsr
+
+# Builds, logs e fotos de tela
+build/
+recomp/*.log
+recomp/*.ppm
+recomp/*.png
+pilot/results/
+__pycache__/
 
 # Ferramentas baixadas
 tools/compilers/
@@ -12,22 +34,8 @@ tools/wibo
 tools/binutils/
 .venv/
 
-# Saidas do piloto
-pilot/results/
-
-# Gerados localmente
-__pycache__/
-.claude/
-
-# Imagem do disco
-*.cue
-
-# Recompilacao estatica: codigo gerado a partir do ELF, logs e dumps de tela
-recomp/output/
-recomp/build/
-recomp/**/*.log
-recomp/*.ppm
-recomp/*.png
-
 # Clone externo (commit 5f8756a); nossas mudancas ficam em patches/
 PS2Recomp/
+
+# Local
+.claude/

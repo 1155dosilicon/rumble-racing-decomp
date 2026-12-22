@@ -1,23 +1,21 @@
-# Estado: som, vídeos e liberação das pistas concluídos
+# Estado atual
 
-Atualizado em 22/12/2026, no branch `recomp-estatica` (nada enviado ao GitHub).
-Histórico completo das correções em `PROGRESSO.md`. O caminho ativo é a recompilação
-estática; `progresso/RETOMAR.txt` e o cabeçalho de `PROGRESSO.txt` ainda falam da
-decompilação antiga, que está pausada.
+Atualizado em 22/12/2026. O que foi feito, em ordem, está em `HISTORICO.md`; como compilar do zero, no `README.md`.
+O caminho ativo é a recompilação estática. A decompilação antiga está pausada (`docs/decomp/`, `progresso/`).
 
 ## Onde estamos
 - Corrida jogável, com som: música, menus, motor e buzina. O `AUDIO.IRX` real roda no emulador de IOP.
 - O usuário jogou 8 min na `True Grits` e na `Flip Out` depois da Correção #20 e ainda notou desacelerações no som em partes das pistas. A Correção #21 atacou isso; falta ele testar de novo.
-- **Travamento em aberto (22/12, `Flip Out`):** o jogo congelou logo depois de um nitro de manobra, com o som preso tocando. Ainda não foi reproduzido nem explicado; ver "Travamento".
+- **Travamento único na `Flip Out` (22/12):** aconteceu uma vez, não foi reproduzido, e o usuário decidiu encerrar o assunto. Reabrir só se travar de novo; ver "Travamento".
 - Os números antigos (57,7 e 56,7) vieram de um carro quase parado na parede e **não valem como corrida real**. Números com o piloto novo em "Desempenho".
 - Vídeos `.FLM` tocam com som (Correção #24); ver "Vídeos".
 - Sem reverb, sem vibração.
 
 ## Ao retomar
 0. Se o usuário relatar outro travamento, ler `recomp/build/travamento.txt`, `travamento_ram.bin` (jogo) e `travamento_iop.bin` (som) antes de qualquer teste: a próxima execução pode sobrescrevê-los.
-1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois da Correção #21. Os prints dele ficam em `uma pasta local`.
+1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois das Correções #21 e #25.
 2. Se ainda houver quedas: `medir.sh ritmo` e `medir.sh lento` (abaixo) na pista citada e atacar as funções quentes (ver "Desempenho").
-3. As 15 pistas foram liberadas no save do usuário em 22/12 (ver "Pistas"). Falta combinar a próxima tarefa: bugs gráficos, travamento da `Flip Out` ou desempenho.
+3. As 15 pistas foram liberadas no save do usuário em 22/12 (ver "Pistas"). Falta combinar a próxima tarefa: bugs gráficos, reverb, vibração ou mais desempenho.
 
 ## Pistas
 - Liberação em memória: um byte por pista em `0x2287AE + local*2 + pista`; no save, 16 bytes a partir de `0x86`. Locais: DA, MA, MP, BB, BL, SE, JT e DA de novo (`DA3`, `DA4`). A `DA4` não existe no disco e ficou fechada.
@@ -32,6 +30,7 @@ decompilação antiga, que está pausada.
 - Ainda não testado: pistas inteiras, campeonatos e 2 jogadores.
 
 ## Travamento
+Encerrado por decisão do usuário (22/12/2026). As notas ficam para o caso de voltar a acontecer, em qualquer pista.
 - **Vigia:** se nenhum pacote GIF chega por 4 s, `StallRecorder` (`ps2_runtime.cpp`) grava os três arquivos ao lado do executável e imprime `[stall]`. Uma pausa longa legítima sem desenho também o dispara.
 - **O que se sabe:** com um atraso artificial de 60.000 ciclos do IOP na entrega dos comandos de som, o jogo trava no carregamento, em `0x1AB880`, com o driver em laço eterno em `0x90A0` do `AUDIO.IRX`. Não está provado que o travamento do usuário seja esse.
 - **Por que esse laço é eterno:** antes de responder, o driver (`0x9054`) lê uma só vez se a resposta anterior foi confirmada (`0x12810`). Se não foi, nunca relê. Isso exige duas respostas seguidas, por um despertar a mais da thread; acontece uma vez a cada início do jogo, com folga de só 331 ciclos.
@@ -119,6 +118,8 @@ Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
 `git -C PS2Recomp diff --binary --output=../patches/ps2recomp-5f8756a.patch`.
 
 ## Pendências menores
+- Corte pequeno à esquerda do rodapé na seleção de veículos para 2 jogadores (`"enu"`): conferir `DISPLAY1`, `scissor` e o deslocamento em X.
+- `sub_001D7BB0` foi estendida demais pelo analisador (deveria terminar em `0x1D7BB8`): gera 3,7 MB de C++ à toa e 2.430 avisos. Um CSV do Ghidra resolve.
 - Pontos brancos no vidro do carro.
 - Carros sobrepostos na largada (`Tiberius`): não reavaliado depois da correção da física.
 - Uma foto durante um nitro saiu escura e com imagem dupla (`Flip Out`, volta 3); não se sabe se é o efeito do jogo.

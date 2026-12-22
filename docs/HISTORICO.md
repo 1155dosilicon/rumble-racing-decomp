@@ -1,52 +1,13 @@
-# Progresso da Recompilação Estática — Rumble Racing (PS2, SLUS-201.74)
+# Histórico da Recompilação Estática — Rumble Racing (PS2, SLUS-201.74)
 
 Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com **Anvil** (Clang 23.1.6, CMake 4.5.0, Ninja 1.13.2).
 
-## Estado Atual (Resumo para Retomar — 21/12/2026)
-- **O que JÁ funciona (nativo Windows x86_64, `recomp\build\rumble_recomp.exe`):**
-  - Boot completo, tela de Memory Card com fontes nítidas, tela de carregamento `FE.LSC;1`, **Menu Principal**, **seleção de veículos 2P**, **1 Player funcionando** (controle na porta 0; porta 1 só lê 2º gamepad) e **corridas 3D jogáveis** (testadas `Purple Haze` e `Tiberius` com céu, iluminação, 8 carros, HUD, minimapa, velocímetro e contagem `3..2..1..GO!!!`).
-  - Todas as 15 correções estão documentadas abaixo (#1 a #15).
-  - Builds otimizados em `Release`, sem logs agressivos (`PS2X_ENABLE_RUNTIME_LOGS=OFF`, `PS2X_ENABLE_AGRESSIVE_LOGS=OFF`, sem `PS2_FUNCTION_LOG_TRACKER`).
-- **Desempenho medido (largada da `True Grits`, acelerando, vsyncs/s do `[vustats]`):**
-  - Antes: **~4 FPS** → VU1 novo (Correção #14): **~7,7 FPS** → VU1 + GS novos (Correção #15): **~12,6 FPS** → VU1 recompilado (Correção #16): **~34 vsyncs/s** (velocidade real do jogo = 60; medido com outro processo dividindo a CPU). Com a física corrigida: 34–49 vsyncs/s dirigindo, conforme o trecho.
-  - VU1: ~195 → **~32 ns por ciclo** em replay isolado; na corrida, `~4,2M` → **`~19,5M cycles/s`**.
-  - VU1 agora: `vu1Busy=~40%` (inclui a entrega dos pacotes GIF, feita na mesma thread), `interpreted=0`; `gs-thread` ~36% ociosa.
-- **Comandos rápidos:**
-  - Build (sempre `ps2_runtime` primeiro!):
-    `cmake --build PS2Recomp\build --target ps2_runtime -j 8; if ($LASTEXITCODE -eq 0) { cmake --build recomp\build --target rumble_recomp -j 8 }`
-  - Rodar normal:
-    `.\recomp\build\rumble_recomp.exe disc\SLUS_201.74`
-  - Rodar com métricas (`[gsstats]` + `[vustats]`):
-    `$env:PS2X_GS_STATS=1; .\recomp\build\rumble_recomp.exe disc\SLUS_201.74 1> recomp\live_out.log 2> recomp\live_err.log`
-- **Arquivos modificados em `PS2Recomp/` (salvos em `patches/ps2recomp-5f8756a.patch`; aplicar com `git apply` sobre o commit `5f8756a`):**
-  - `ps2xRuntime/include/runtime/ps2_vu1.h` e `ps2xRuntime/src/lib/vu/*` (Correções #13 e #14 + `[vustats]` sob `PS2X_GS_STATS=1`)
-  - `ps2xRuntime/include/runtime/gs/{gs_cpu_backend,gs_texture_page_cache,ps2_gs_memory}.h` e `ps2xRuntime/src/lib/gs/{gs_cpu_backend,ps2_gs_memory}.cpp` (Correção #15)
-  - `ps2xRuntime/include/runtime/ps2_vu1_recompiled.h` e `ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp` (Correção #16)
-  - `ps2xRuntime/include/ps2_runtime_macros.h` e `ps2xTest/src/ps2_float_semantics_tests.cpp` (Correção #17)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp` e `ps2xTest/src/pad_input_tests.cpp` (Correção #18)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (`sceCdCallback` + disparo de `SCECdFuncRead=1`)
-  - `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (`ctx->cop0_count = static_cast<uint32_t>(m_eeCycle)`)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (Correções #9 e #24)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/IPU.cpp` (matriz padrão MPEG-2 em `sceIpuInit`)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp` (buffer host em `sceGsExecLoadImage`)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp` (`findGamepadByIndex`, porta/slot no fallback)
-  - `ps2xRuntime/src/lib/ps2_pad.cpp` (`PSPadBackend::readState` respeitando `port` e `slot`)
-  - `ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp` (`lineDoubleFrame` + `PS2X_DUMP_FRAME`)
-  - `ps2xRuntime/src/lib/ps2_memory.cpp` (`D_CTRL (0x1000E000) = 1` + logs de bloqueio DMA)
-- **Overrides temporários em `recomp/rumble_overrides.cpp`:**
-  - Os 4 desvios do `AUDIO.IRX` foram removidos (Correção #19).
-  - `0x001B9420` (`stubSkipFmv`): só existe se o runtime for compilado sem FFmpeg.
-- **O que FALTA fazer (backlog):**
-  1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
-  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** medido agora em corrida real com `piloto.py` (ver o documento). Há um travamento em aberto (Correção #22).
-  3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2.
-  4. ~~Vídeos (`.FLM`)~~: feitos na Correção #24.
-  5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
-  6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
+O estado atual, os comandos e as pendências ficam em `ESTADO.md`; aqui fica só o que foi feito, em ordem.
+Os prints e logs citados são locais e não estão no repositório.
 
 ## Etapa 0 — Congelar a decomp e preparar o repositório [CONCLUÍDA]
 - **O que foi feito:**
-  - `PLANO.txt` movido para `docs/plano_decomp_antigo.md` e marcado como **PAUSADA** (a decomp matching permanece congelada como referência).
+  - `PLANO.txt` movido para `docs/decomp/plano_decomp_antigo.md` e marcado como **PAUSADA** (a decomp matching permanece congelada como referência).
   - `PS2Recomp` clonado recursivamente em `PS2Recomp/` (commit `5f8756a`).
   - `ps2_recomp.exe` e `ps2_analyzer.exe` configurados e compilados em modo `Release` (`-DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_TEST=OFF -DPS2X_BUILD_STUDIO=OFF -DPS2X_ENABLE_LTO=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DCMAKE_EXE_LINKER_FLAGS_INIT=-static`).
   - `ps2_recomp.exe` executado com sucesso (exibe uso/ajuda).
@@ -227,7 +188,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - **Memória:** o heap parava em `0x1F00000`, o pool principal do jogo ocupava tudo e o buffer de som não cabia, então o jogo mandava o driver encerrar. O limite agora é `0x1FC0000`, e os pools internos do runtime foram para a área do kernel (`0x80000`–`0xB1000`).
   - **Abaixo de 60 vsyncs/s:** o SPU2 produz menos de 48000 amostras/s e havia 2 a 5 cortes de som por segundo. `Spu2TimeStretcher` alonga o som sem mudar o tom: zero cortes medidos entre 40 e 60 vsyncs/s.
   - **Verificado no jogo:** som no menu e na corrida, buzina visível no espectrograma, pausa, saída para o menu e segunda corrida. Ainda não foi ouvido por uma pessoa.
-  - `tools/testes_runtime.sh` roda as suítes: IOP 5/5, `ps2x_tests` 545/550 (falhas conhecidas listadas em `docs/PROXIMO_SOM.md`).
+  - `tools/testes_runtime.sh` roda as suítes: IOP 5/5, `ps2x_tests` 545/550 (falhas conhecidas listadas em `docs/ESTADO.md`).
 - **Correção #20 — Desempenho: thread EE deixa de ser o gargalo:**
   - Motivo: o usuário notou o som desacelerando em partes da pista (abaixo de 60 vsyncs/s o som é alongado).
   - `UNPACK` do VIF1 com caminhos especializados, inclusive com máscara (~16% → ~5% da thread EE), testado contra um modelo de referência.
@@ -265,13 +226,5 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - **Power-ups:** as quedas vêm de efeitos transparentes sobrepostos, não de um tipo só. Texturas decodificadas antes do desenho e AVX: 12% e 20% menos tempo nas gravações dos piores momentos, com imagem idêntica.
   - Testes: `ps2x_tests` 553/558 (as mesmas 5 falhas). O teste novo do cache de texturas falha quando a conferência da VRAM ou a da paleta é retirada; o da thread de pacotes agora cobre as leituras adiadas.
   - Ferramentas: `medir.sh lento` com o piloto novo e as esperas de cada thread; `memoria.py`; gravação e replay do GS.
-- **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/PROXIMO_SOM.md`, "Pistas".
+- **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/ESTADO.md`, "Pistas".
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
-- **Próximos passos:**
-  1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).
-  2. **Checar pequeno corte à esquerda** do rodapé na seleção de veículos (`"enu"` em `2026-12-21_21-18-35.png` — conferir `DISPLAY1` / `scissor` / offset X).
-  3. ~~Investigar esgotamento do `guestMalloc`~~ (resolvido na Correção #19).
-  4. ~~Implementar ponte SIF EE→IOP~~ (feito na Correção #19).
-  5. **Ghidra CSV** (`ExportPS2Functions.java`) para corrigir a fronteira de `sub_001D7BB0` (limpar os 2.430 avisos).
-  6. ~~FFmpeg / vídeo~~ (feito na Correção #24).
-  7. **Salvar patches do `PS2Recomp`** em `patches/` (ou fork) quando for organizar/commitar o repositório.

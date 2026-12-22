@@ -11,7 +11,7 @@ ETAPAS
 0. Base do projeto                                                               [CONCLUIDA]
 1. Compilador: reproduzir os bytes originais em pelo menos 15 funcoes, com a mesma
    versao e as mesmas flags. Se falhar, seguir sem matching e validar por comportamento.
-   Resultado: mwcps2-2.4-001213 -O4,p, 32 de 35 funcoes (docs/etapa1_compilador.txt).
+   Resultado: mwcps2-2.4-001213 -O4,p, 32 de 35 funcoes (docs/decomp/etapa1_compilador.txt).
                                                                                  [CONCLUIDA]
 2. Build: reconstruir um executavel identico ao do disco.
    Resultado: python3 tools/build.py da o SHA-1 do disco, com 32 funcoes vindas de C.
@@ -38,4 +38,4 @@ REGRAS
 - Uma etapa so termina quando o criterio foi verificado.
 
 PROXIMA ACAO
-Ler progresso/RETOMAR.txt e docs/etapa3_decompilacao.txt.
+Ler progresso/RETOMAR.txt e docs/decomp/etapa3_decompilacao.txt.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gera build/analysis/rumble_analysis.elf: copia do executavel so para Ghidra e REA. Nao e o jogo.
 
-O REA so aceita MIPS32 no R5900 (o Ghidra direto le o R5900: ver docs/etapa3). Aqui, instrucoes de 64 bits e MMI sao
+O REA so aceita MIPS32 no R5900 (o Ghidra direto le o R5900: ver docs/decomp/etapa3). Aqui, instrucoes de 64 bits e MMI sao
 invalidas e cortam o pseudocodigo. Nesta copia, na mesma posicao e mesmo numero de instrucoes:
   e_flags vira MIPS32;
   paddub rd, rs, $zero (move do MW) vira or rd, rs, $zero;

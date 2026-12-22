@@ -36,12 +36,12 @@ Referências úteis:
 - Cada etapa só termina quando o **critério de pronto** foi verificado de verdade (rodando).
 - Mudanças no PS2Recomp ficam como **patches ou fork próprio**, documentados,
   para poder atualizar a base depois.
-- Atualizar `PROGRESSO.md` ao fim de cada etapa (o que foi feito, o que quebrou, próximo passo).
+- Atualizar `docs/HISTORICO.md` ao fim de cada etapa (o que foi feito, o que quebrou, próximo passo).
 
 ## Etapas
 
 ### 0. Congelar a decomp e preparar o repositório
-- Mover o plano antigo para `docs/plano_decomp_antigo.md`. Marcar a decomp como pausada.
+- Mover o plano antigo para `docs/decomp/plano_decomp_antigo.md`. Marcar a decomp como pausada.
 - Adicionar o PS2Recomp (submódulo ou fork) e conferir que ele compila no Linux.
 - **Pronto quando:** o PS2Recomp compila e roda `--help` (ou equivalente).
 

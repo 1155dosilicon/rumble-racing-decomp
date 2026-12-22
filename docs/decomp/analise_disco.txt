@@ -1,6 +1,6 @@
 ANALISE DO DISCO (medida em 2026-11-04; estimativas marcadas)
 
-Imagem       /home/eli/ai/Rumble Racing/Rumble Racing (USA).bin (MODE2/2352, com .cue)
+Imagem       Rumble Racing (USA).bin (MODE2/2352, com .cue)
 Executavel   SLUS_201.74, 979.560 bytes, carregado em 0x100000, entrada em 0x100008, gp 0x1F16F0
 SHA-1 ELF    877be26612f103fb7b9a42ec9329753c3f23921b
 SHA-1 ROM    2f9c232f9825155dc68fc39323a8c51ae43ef7dc (segmento principal, filesz 0xEEF80, memsz 0x14B000)

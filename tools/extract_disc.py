@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Extrai o executavel e os arquivos de boot de uma imagem BIN (somente leitura).
+"""Extrai todos os arquivos de uma imagem BIN (somente leitura).
 
 Uso: python3 tools/extract_disc.py "/caminho/Rumble Racing (USA).bin"
-Saida em disc/ (fora do git): SYSTEM.CNF, SLUS_201.74, MODULES/*.IRX, file_list.txt
-e SLUS_201.74.rom, a imagem plana carregada em 0x100000.
+Saida em disc/ (fora do git): os arquivos do disco, file_list.txt e SLUS_201.74.rom, a imagem plana carregada em 0x100000.
 """
 import hashlib
 import pathlib
@@ -65,10 +64,9 @@ def main():
     OUT.mkdir(exist_ok=True)
     (OUT / "file_list.txt").write_text("".join(f"{lba}\t{size}\t{name}\n" for name, lba, size in files))
     for name, lba, size in files:
-        if name in ("SYSTEM.CNF", "SLUS_201.74") or name.endswith(".IRX"):
-            path = OUT / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(read(lba, size))
+        path = OUT / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(read(lba, size))
 
     elf = (OUT / "SLUS_201.74").read_bytes()
     if elf[:4] != b"\x7fELF":

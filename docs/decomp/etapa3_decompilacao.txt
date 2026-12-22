@@ -1,4 +1,4 @@
-ETAPA 3: DECOMPILACAO COM BYTES IDENTICOS (progresso em PROGRESSO.txt)
+ETAPA 3: DECOMPILACAO COM BYTES IDENTICOS (progresso em progresso/PROGRESSO.txt)
 
 Metodo decidido: so conta o C que produz exatamente os bytes do disco. Sem atalhos: nunca mascare, nunca
 edite ferramentas para "passar", nunca inclua bytes do jogo em forma de tabela ou de asm .word.
@@ -9,7 +9,7 @@ CICLO POR UNIDADE
   3. Escreva pilot/wip/F03/tu_XXXXXXXX.c       (XXXXXXXX = endereco da primeira funcao, 8 digitos maiusculos)
   4. .venv/bin/python tools/match.py pilot/wip/F03/tu_XXXXXXXX.c     compara e mostra as diferencas
   5. .venv/bin/python tools/match.py --promote pilot/wip/F03/tu_XXXXXXXX.c
-     Se tudo bater, move para src/ e atualiza PROGRESSO.txt. So assim algo entra em src/.
+     Se tudo bater, move para src/ e atualiza progresso/PROGRESSO.txt. So assim algo entra em src/.
 
 NOMES
   Funcoes: func_XXXXXXXX. Dados: D_XXXXXXXX. Sempre com o endereco real, 8 digitos maiusculos: a

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Compila e roda as suites do PS2Recomp (runtime e IOP) numa pasta de build separada. Uso (Git Bash):
 #   tools/testes_runtime.sh            tudo; os logs ficam em build/rumble-testes-build/logs
-# Falhas conhecidas da ps2x_tests: ver docs/PROXIMO_SOM.md.
+# Falhas conhecidas da ps2x_tests: ver docs/ESTADO.md.
 RAIZ=$(cd "$(dirname "$0")/.." && pwd -W)
 B=$(cygpath -m "${RUMBLE_TESTES_BUILD:-$RAIZ/build/rumble-testes-build}")
 P=$RAIZ/PS2Recomp

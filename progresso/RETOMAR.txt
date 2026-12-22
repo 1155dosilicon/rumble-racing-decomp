@@ -3,11 +3,11 @@ RUMBLE RACING: COMO RETOMAR (escrito em 2026-11-05 03:30; o numero atual sai de 
 ESTADO VERIFICADO
   Jogo: 700 de 1641 funcoes, 21.296 de 188.292 instrucoes (11,3%). 542 unidades em src/.
   tools/build.py rodado duas vezes no projeto: ROM e ELF IGUAL, SHA-1 do disco 877be266.
-  Nenhum agente rodando. Repositorio privado: github.com/1155dosilicon/rumble-racing-decomp, branch main.
+  Nenhum agente rodando. Repositorio: github.com/1155dosilicon/rumble-racing-decomp, branch main.
 
 MUDOU NESTA SESSAO
   - O Ghidra direto le o R5900. tools/show.py agora usa build/ghidra_r5900 (1.629 funcoes, sem "bad instruction").
-    O pseudocodigo antigo fica de reserva. Para refazer: docs/etapa3_decompilacao.txt, secao REFAZER TUDO.
+    O pseudocodigo antigo fica de reserva. Para refazer: docs/decomp/etapa3_decompilacao.txt, secao REFAZER TUDO.
   - O REA continua recusando o ELF original (architecture_unsupported).
   - Padroes novos de compilador: progresso/notas_F21.txt.
 

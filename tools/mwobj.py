@@ -1,7 +1,7 @@
 """Compila uma unidade de src/ com o MW e le o objeto: funcoes, relocacoes e verificacao exata.
 
 O MW poe cada funcao em uma secao .text propria. Uma unidade (.c) pode ter varias funcoes, e precisa
-ter quando a chamada depende da alocacao entre funcoes do mesmo arquivo (ver docs/etapa3).
+ter quando a chamada depende da alocacao entre funcoes do mesmo arquivo (ver docs/decomp/etapa3).
 Toda funcao global chama-se func_XXXXXXXX, com o endereco no nome; dados, D_XXXXXXXX.
 Comentarios no fonte dao o endereco das secoes de dados da unidade:  /* @rodata 0x1E8660 */
 """

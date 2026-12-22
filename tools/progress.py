@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Calcula o progresso a partir de src/. Com --write, grava PROGRESSO.txt (troca atomica).
+"""Calcula o progresso a partir de src/. Com --write, grava progresso/PROGRESSO.txt (troca atomica).
 
 Tudo aqui sai do disco: src/ e progresso/. Por isso o trabalho sobrevive se a cota acabar.
 """
@@ -48,7 +48,7 @@ def main():
     out = ["PROGRESSO DA DECOMPILACAO (gerado por tools/progress.py; nao editar)", time.strftime("Atualizado: %F %T"), "",
            f"Jogo: {inc['jogo', 'f']} de {total['jogo', 'f']} funcoes, {inc['jogo', 'i']} de {total['jogo', 'i']} instrucoes "
            f"({pct(inc['jogo', 'i'], total['jogo', 'i']):.1f}%)", "",
-           "COMO RETOMAR", "1. Leia docs/etapa3_decompilacao.txt.",
+           "COMO RETOMAR", "1. Leia docs/decomp/etapa3_decompilacao.txt.",
            "2. Veja a tabela abaixo; o trabalho inacabado esta em pilot/wip/<FAIXA>/ e progresso/notas_<FAIXA>.txt.",
            "3. Confira tudo: .venv/bin/python tools/build.py (tem de dar IGUAL duas vezes).", "",
            "FAIXA  INICIO    FIM        ESTADO      FUNCOES         INSTRUCOES",]
@@ -63,9 +63,9 @@ def main():
         out += ["", f"ULTIMAS UNIDADES CASADAS (total {len(lines)}; lista em progresso/casadas.log)"] + lines[-10:]
     text = "\n".join(out) + "\n"
     if "--write" in sys.argv:
-        tmp = ROOT / f"PROGRESSO.txt.{os.getpid()}"
+        tmp = ROOT / f"progresso/PROGRESSO.txt.{os.getpid()}"
         tmp.write_text(text)
-        tmp.replace(ROOT / "PROGRESSO.txt")
+        tmp.replace(ROOT / "progresso/PROGRESSO.txt")
     else:
         print(text)
 
