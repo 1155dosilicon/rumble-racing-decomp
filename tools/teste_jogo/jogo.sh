@@ -1,7 +1,7 @@
 #!/bin/bash
 # Testa o jogo sem controle fisico e sem tocar no save do usuario. Uso (Git Bash):
 #   jogo.sh montar              liga o executavel de teste (depois de compilar recomp/build)
-#   jogo.sh corrida             abre o jogo e vai ate a primeira corrida (~45 s)
+#   jogo.sh corrida [N]         abre o jogo e larga na N-esima pista a direita: 0 True Grits, 1 Flip Out (~45 s)
 #   jogo.sh abrir               so abre o jogo
 #   jogo.sh toque MASCARA [S]   aperta por S segundos (padrao 0.13) e solta
 #   jogo.sh segurar "MASCARA [LX LY RX RY]"
@@ -41,12 +41,17 @@ abrir() {
     cd "$JOGO"
     RUMBLE_PAD=$(cygpath -m "$PAD") PS2X_GS_STATS=1 nohup "$EXE" disc/SLUS_201.74 > "$JOGO/saida.log" 2> "$JOGO/erro.log" &
 }
-corrida() { abrir; sleep 11; for t in 3 4 3 3 3 4 1; do toque 4000 0.5; sleep $t; done; }
+corrida() {
+    abrir; sleep 11
+    for t in 3 4 3 3 3; do toque 4000 0.5; sleep $t; done
+    for ((i = 0; i < ${1:-0}; i++)); do toque 0020; sleep 1; done
+    for t in 4 1; do toque 4000 0.5; sleep $t; done
+}
 
 case "$1" in
 montar) montar ;;
 abrir) abrir ;;
-corrida) corrida ;;
+corrida) corrida "$2" ;;
 toque) toque "$2" "$3" ;;
 segurar) segurar "$2" ;;
 foto) pwsh -NoProfile -File "$(cygpath -m "$AQUI/foto.ps1")" "$(cygpath -w "$2")" ;;

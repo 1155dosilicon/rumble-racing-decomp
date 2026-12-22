@@ -17,11 +17,13 @@ if [ ! -f "$B/build.ninja" ]; then
         -DPS2X_BUILD_TEST=ON -DPS2X_BUILD_STUDIO=OFF -DPS2X_IOP_BUILD_TESTS=ON "${deps[@]}" > /dev/null || exit 1
 fi
 IOP="ps2_iop_emulator_tests ps2_iop_import_tests ps2_iop_compatibility_tests ps2_iop_import_version_tests ps2_iop_spu2_tests"
-cmake --build "$B" -j 10 --target ps2x_tests $IOP | grep -E "error|FAILED"
+CACHE="ps2_gs_clut_cache_tests ps2_gs_memory_cache_tests ps2_gs_texture_cache_tests"
+cmake --build "$B" -j 10 --target ps2x_tests $IOP $CACHE | grep -E "error|FAILED"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 mkdir -p "$B/logs"
 cd "$B" || exit 1
 for t in $IOP; do ("ps2xIOP/$t.exe" > "logs/$t.log" 2>&1; echo "$t: saida $?") & done
+(ctest --test-dir ps2xTest/gs_cache -j 4 --output-on-failure > logs/gs_cache.log 2>&1; echo "gs_cache (ctest): saida $?, $(grep "tests passed" logs/gs_cache.log)") &
 (ps2xTest/ps2x_tests.exe > logs/ps2x_tests.log 2>&1; echo "ps2x_tests: saida $?") &
 wait
 grep -aE "FAIL|Failed|Passed|passed|Total" logs/ps2x_tests.log | tail -40

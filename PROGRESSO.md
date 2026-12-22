@@ -38,7 +38,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
 - **O que FALTA fazer (backlog):**
   1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
-  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** 54–60 de 60 vsyncs/s na `True Grits` (Correção #20). O gargalo agora é a thread do GS. Outras pistas e corridas completas ainda não foram medidas.
+  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** 57–60 de 60 vsyncs/s na `True Grits` e na `Flip Out` (Correção #21). Outras pistas e corridas completas ainda não foram medidas.
   3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + remover `stubSkipFmv`.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
@@ -234,6 +234,13 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - GS: o estado de desenho só é remontado quando um registrador muda, e a trava da fila é tomada uma vez por pacote, não por triângulo (até 2,7 milhões/s).
   - Pacotes GIF e cadeias de DMA sem cópia ou alocação extra; arredondamento do VU1 só pelo MXCSR; registradores do IPU/GIF sem busca em hash a cada ponto de verificação; código do jogo em `-O2`.
   - **Medido na `True Grits` (médias de 5 s):** pior caso de 40–45 para 54–56 vsyncs/s; a maior parte do tempo em 58–60. As cenas não são idênticas entre as medições. Sem cortes de áudio.
+- **Correção #21 — Quedas curtas de velocidade (True Grits e Flip Out):**
+  - Motivo: o usuário ainda ouvia desacelerações. Médias de 5 s escondiam quedas de 1 a 3 s até 52 vsyncs/s.
+  - GS: toda troca de textura sem paleta era tratada como leitura no endereço 0 (o framebuffer) e esvaziava a fila; agora é ignorada. `TEXFLUSH` e cargas de paleta só esvaziam se houver conflito (~980 → ~110 esvaziamentos/s por `TEXFLUSH`).
+  - Pacotes GIF decodificados em thread própria (`GIFThread`), em ordem.
+  - Som: quedas de ~1 s são absorvidas pela reserva de áudio, com reposição de 2%.
+  - Testes novos: paralelo = serial com paletas/`TEXFLUSH` ao acaso; thread de pacotes invisível para o jogo (VRAM, registradores e quadro exibido); queda de 1 s sem esticar o som.
+  - **Medido por segundo:** pior caso de 52 para 57,7 na `True Grits`; `Flip Out` em 60, exceto a largada (56,7).
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).

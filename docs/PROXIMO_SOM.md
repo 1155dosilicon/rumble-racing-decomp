@@ -7,8 +7,8 @@ decompilação antiga, que está pausada.
 
 ## Onde estamos
 - Corrida jogável, com som: música, menus, motor e buzina. O `AUDIO.IRX` real roda no emulador de IOP.
-- O usuário ouviu: som ok, com desacelerações em partes da pista. São os trechos abaixo de 60 vsyncs/s, onde o som é alongado. A Correção #20 atacou isso; falta ele testar de novo.
-- 54–60 vsyncs/s nos testes na `True Grits` (velocidade real = 60). Antes da Correção #20: 40–59.
+- O usuário jogou 8 min na `True Grits` e na `Flip Out` depois da Correção #20 e ainda notou desacelerações no som em partes das pistas. A Correção #21 atacou isso; falta ele testar de novo.
+- Medido a cada segundo, em ~65 s de cada pista (60 = velocidade real): pior segundo 57,7 na `True Grits` (antes 52) e 56,7 na largada da `Flip Out`; o resto em 59–60.
 - Sem reverb, sem vibração, vídeos `.FLM` pulados.
 
 ## Som: como funciona
@@ -18,7 +18,7 @@ decompilação antiga, que está pausada.
 - Os handlers de vblank do IOP (`vblank:8/9`) são chamados: o driver tira deles o seu relógio.
 - `recomp/rumble_overrides.cpp` liga `0x10B630`, `0x10B648` e `0x10BB50` às versões do runtime. Resta um só desvio: `0x001B9420` (vídeos).
 - Heap do jogo: o limite passou de `0x1F00000` para `0x1FC0000`. Antes o jogo encolhia o pool principal até ocupar tudo e o buffer de som não cabia; era o antigo "esgotamento do `guestMalloc`". Os pools internos do runtime foram para `0x80000`–`0xB1000`, área do kernel do PS2.
-- Abaixo de 60 vsyncs/s, `Spu2TimeStretcher` (`ps2_audio_stream.cpp`) alonga o som sem mudar o tom, até metade da velocidade.
+- Abaixo de 60 vsyncs/s, `Spu2TimeStretcher` (`ps2_audio_stream.cpp`) alonga o som sem mudar o tom, até metade da velocidade. Quedas de ~1 s são absorvidas pela reserva (125 ms) antes de alongar.
 
 Diagnóstico (variáveis de ambiente):
 - `PS2X_SIF_TRACE=40`: imprime os primeiros 40 comandos SIF.
@@ -30,22 +30,23 @@ Diagnóstico (variáveis de ambiente):
 - Vídeos `.FLM`: dependem do FFmpeg. Os chunks `VAGM` ainda não foram testados com o driver ativo.
 
 ## Desempenho
-- Nos trechos pesados o gargalo passou da thread EE para a thread do GS: `QueuePrimitive`/`SubmitUnlocked` (preparo dos triângulos) e a espera dos rasterizadores em `LoadClutNow` (~480 trocas de CLUT por segundo forçam a fila a esvaziar).
-- O jogo lê a VRAM de volta ~1 vez por quadro, e a thread EE espera o GS nessa hora. Por isso, acelerar o GS também acelera o EE.
-- Próximos alvos: não esvaziar a fila a cada `LoadClut` e reduzir o custo de `QueuePrimitive`. Mover os pacotes GIF para outra thread deixou de ser prioridade.
-- Ainda não medido: outras pistas, 2 jogadores e uma corrida completa.
+- Threads: EE (jogo, VU1, IOP) → `GIFThread` (decodifica pacotes, `GS::setAsyncPackets`) → `GSThread` (prepara os lotes) → desenhistas.
+- Pacotes que mexem em `SIGNAL`/`FINISH`/`LABEL`/`DISPFB` e qualquer outra chamada ao `GS` esperam a fila de pacotes esvaziar. A captura do quadro no vblank vai como marcador na fila. `PS2X_GIF_ASYNC=0` desliga a thread.
+- Nos trechos pesados, EE e GS ficam perto de 90%. Próximos alvos: `QueuePrimitive`/`SubmitUnlocked` no GS; VU1 e IOP no EE.
+- Ainda não medido: outras pistas, 2 jogadores e uma corrida completa com muitos power-ups.
+- `PS2X_PERF_INTERVAL=1` mede a cada segundo: médias de 5 s escondem as quedas que se ouvem.
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
-`montar` (depois de compilar), `corrida`, `segurar 4000`, `foto arq.png`, `log`, `fechar`.
+`montar` (depois de compilar), `corrida [N]` (0 = `True Grits`, 1 = `Flip Out`), `segurar 4000`, `foto arq.png`, `log`, `fechar`.
 Usa `%LOCALAPPDATA%\rumble-teste`, com memory card próprio. **Não apagar essa pasta com `rm -rf`:** `DATA` e `MODULES` são junções para `disc/`.
 
 Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e depois
 `cmake --build recomp/build --target rumble_recomp -j 8`.
 `recomp/build` usa `CMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG` (antes `-O1`); ao recriar a pasta, passar essa opção.
 
-`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 546 de 551.
+`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 549 de 554. O `ctest` do cache do GS dá 43 de 45 (`alias_lanes` e `physical_tag_aliases` já falhavam antes da Correção #21).
 As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:

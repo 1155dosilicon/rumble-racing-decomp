@@ -680,13 +680,17 @@ index 43c1f73..72c0430 100644
  #define FPU_C_F_S(a, b) (0)
  #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
 diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
-index 3f00d01..24bd4db 100644
+index 3f00d01..4d271e2 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_backend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
-@@ -10,6 +10,22 @@ class GSRasterBackend
+@@ -10,6 +10,26 @@ class GSRasterBackend
  public:
      virtual ~GSRasterBackend() = default;
  
++    // The guest's display registers at a vblank, placed in stream order. For callers that decode the stream
++    // behind the guest, where a backend looking at the live registers would see them too late.
++    virtual void CaptureDisplay(const GSPresentationRequest &) {}
++
 +    // Brackets a run of commands from one thread, so a backend can take its queue lock once for all of them.
 +    virtual void BeginStream() {}
 +    virtual void EndStream() {}
@@ -707,19 +711,20 @@ index 3f00d01..24bd4db 100644
      virtual void Reset() = 0;
  
 diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
-index f7274a9..0370d5f 100644
+index f7274a9..9814231 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
-@@ -40,6 +40,8 @@ public:
+@@ -40,6 +40,9 @@ public:
      void Initialize(uint8_t *vram, uint32_t vramSize) override;
      void Reset() override;
  
++    void CaptureDisplay(const GSPresentationRequest &display) override;
 +    void BeginStream() override { m_openMutex.lock(); }
 +    void EndStream() override { m_openMutex.unlock(); }
      void Submit(const GSPrimitiveBatch &batch) override;
      void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) override;
      void BeginTransfer(const GSTransferCommand &command) override;
-@@ -63,7 +65,6 @@ private:
+@@ -63,7 +66,6 @@ private:
      {
          enum class Kind : uint8_t
          {
@@ -727,7 +732,7 @@ index f7274a9..0370d5f 100644
              LoadClut,
              BeginTransfer,
              UploadImage,
-@@ -72,8 +73,7 @@ private:
+@@ -72,8 +74,7 @@ private:
              WriteVram,
              CaptureFrame,
          };
@@ -737,7 +742,7 @@ index f7274a9..0370d5f 100644
          GSTex0Reg tex0{};
          GSTexClutReg texclut{};
          GSTransferCommand transfer{};
-@@ -83,14 +83,64 @@ private:
+@@ -83,14 +84,64 @@ private:
          std::vector<uint8_t> data;
      };
  
@@ -802,7 +807,7 @@ index f7274a9..0370d5f 100644
      void LoadClutNow(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
      void BeginTransferNow(const GSTransferCommand &command);
      void UploadImageNow(const uint8_t *data, uint32_t sizeBytes);
-@@ -118,6 +168,8 @@ private:
+@@ -118,6 +169,8 @@ private:
          int y = -1;
          int x = -1;
          bool sampled = false;
@@ -811,7 +816,7 @@ index f7274a9..0370d5f 100644
      };
      // A word a tracked batch overwrote in a page it also samples, with the pixel that overwrote it.
      struct UndoEntry
-@@ -164,6 +216,8 @@ private:
+@@ -164,6 +217,8 @@ private:
          int rowBegin = std::numeric_limits<int>::min();
          int rowEnd = std::numeric_limits<int>::max();
          GSMem::TexturePageCache *cache = nullptr;
@@ -820,7 +825,7 @@ index f7274a9..0370d5f 100644
          RasterTrace *trace = nullptr;
          uint32_t primitive = 0;
          // The palette as it was when a queued primitive was submitted; null uses the current CLUT.
-@@ -202,8 +256,37 @@ private:
+@@ -202,8 +257,37 @@ private:
                  trace->y = y;
                  trace->x = x;
                  trace->sampled = true;
@@ -858,7 +863,7 @@ index f7274a9..0370d5f 100644
      };
      class RasterWorkers;
      // Estimated pixels per group of 8 rows, which is the unit row ranges are split at.
-@@ -214,14 +297,82 @@ private:
+@@ -214,29 +298,100 @@ private:
          int begin = 0;
          int end = 0;
      };
@@ -945,7 +950,15 @@ index f7274a9..0370d5f 100644
      // Rasterizes everything queued and waits for it, so VRAM and the texture cache are current.
      void FlushPendingUnlocked(FlushReason reason = FlushReason::Other);
      // Hands the queued batch to the raster workers and returns while they draw it, leaving the caller free
-@@ -234,9 +385,9 @@ private:
+     // to queue the next batch; anything that touches VRAM or the texture cache waits first.
+     void FlushPendingAsyncUnlocked(FlushReason reason);
+     void WaitInFlightUnlocked();
++    // Whether the texture cache may be used for what follows the batch in flight without finishing it first;
++    // readsItsPages says that would read memory the batch draws.
++    bool CacheAheadOfInFlight(bool readsItsPages);
+     void LaunchInFlight(bool tracked, bool inlineBand);
+     void RasterizeInFlightBand(uint32_t index);
+     void FinishTracked();
      void FinishUntracked();
      void ClearPendingUnlocked();
      uint32_t RasterParticipants() const;
@@ -958,7 +971,7 @@ index f7274a9..0370d5f 100644
      // Per-primitive register decoding hoisted out of the per-pixel path.
      struct PixelPipeline;
      // A wrapped texel coordinate along one axis (plus its neighbour and weight when filtering).
-@@ -342,10 +493,10 @@ private:
+@@ -342,10 +497,10 @@ private:
  
      // Primitives that touch disjoint memory from each other's texture reads are batched and rasterized by
      // row bands on worker threads; anything that reads or writes VRAM otherwise flushes the batch first.
@@ -971,7 +984,7 @@ index f7274a9..0370d5f 100644
      // Rows each queued primitive can draw (inclusive, padded), so bands skip the others cheaply.
      std::vector<RowRange> m_pendingRows;
      uint64_t m_pendingClutGeneration = UINT64_MAX;
-@@ -363,6 +514,13 @@ private:
+@@ -363,6 +518,13 @@ private:
      // A tracked batch samples pages it also draws (top bytes under RGB24/Z24 writes only), so it records
      // reads and overwritten words to leave the texture page cache exactly as a serial draw would.
      bool m_pendingTracked = false;
@@ -985,7 +998,7 @@ index f7274a9..0370d5f 100644
      // Every queued primitive could join a tracked batch: textured sprites or triangles writing the same pages.
      bool m_pendingTrackable = true;
      uint64_t m_pendingSpanKey = 0;
-@@ -376,10 +534,15 @@ private:
+@@ -376,10 +538,15 @@ private:
      mutable std::mutex m_queueMutex;
      mutable std::condition_variable m_queueReady;
      mutable std::condition_variable m_queueProgress;
@@ -1002,7 +1015,7 @@ index f7274a9..0370d5f 100644
      const GSRegisters *m_displayRegs = nullptr;
      uint64_t m_lastQueuedVSync = 0;
      // Written by the GS thread at each vblank in the stream, read by presentation.
-@@ -400,15 +563,17 @@ private:
+@@ -400,15 +567,18 @@ private:
          bool tracked = false;
          // Already drawn as one band on the launching thread: nothing to wait for.
          bool inlineBand = false;
@@ -1017,16 +1030,77 @@ index f7274a9..0370d5f 100644
          std::vector<RowRange> bands;
          std::vector<uint32_t> order;
          std::bitset<512> kept;
++        std::bitset<512> writePages;
 +        BatchTail tail;
 +        const uint8_t *texels = nullptr;
          std::vector<RasterTrace> traces;
          std::vector<RasterStats> bandStats;
          std::atomic<uint32_t> next{0u};
 diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-index 4c3f641..1e5033a 100644
+index 4c3f641..b3a0c4e 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-@@ -170,7 +170,7 @@ private:
+@@ -2,10 +2,13 @@
+ #define PS2_GS_FRONTEND_H
+ 
+ #include <array>
++#include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
++#include <deque>
+ #include <memory>
+ #include <mutex>
++#include <thread>
+ #include <vector>
+ 
+ #include "runtime/gs/gs_backend.h"
+@@ -100,13 +103,19 @@ class GS
+ {
+ public:
+     GS();
+-    ~GS() = default;
++    ~GS();
+ 
+     void init(uint8_t *vram, uint32_t vramSize, struct GSRegisters *privRegs = nullptr);
+     void reset();
+     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
+ 
+     void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
++
++    // Decodes GIF packets on a thread of their own, in order, while the caller goes on. Packets that touch
++    // privileged registers the guest can read (SIGNAL, FINISH, LABEL, display), and every other call that
++    // reads or changes GS state, first wait for the packets before them. The display registers are captured
++    // in stream order at each vblank; the backend must not look at them itself.
++    void setAsyncPackets(bool enabled);
+     bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
+     void uploadImageNative(uint64_t bitbltbuf,
+                            uint64_t trxpos,
+@@ -160,6 +169,24 @@ private:
+                                    uint32_t sizeBytes);
+     void vertexKick(bool drawing);
+ 
++    // One stretch of the packet stream: {header, bytes padded to 16} repeated.
++    struct PacketHeader
++    {
++        uint32_t sizeBytes;  // 0 marks a vblank, followed by a GSPresentationRequest
++        uint32_t roundingMode; // PATH1 packets are decoded in the VU's rounding mode
++        uint64_t reserved;
++    };
++    using PacketChunk = std::vector<uint8_t>;
++    void processGIFPacketNow(const uint8_t *data, uint32_t sizeBytes);
++    void drainPackets() const;
++    bool packetsPending() const;
++    // The following expect m_packetOpenMutex.
++    uint8_t *appendPacket(uint32_t headerSize, size_t payloadBytes) const;
++    void noteVSync() const;
++    void publishPackets() const;
++    void runPackets();
++    void executeChunk(const PacketChunk &chunk);
++
+     void recordDebugEventUnlocked(GSDebugHistoryEntry entry);
+     GSDebugHistoryEntry makeDebugEventUnlocked(GSDebugEventKind kind) const;
+     void recordGifTagDebugEventUnlocked(uint32_t sizeBytes, uint32_t nloop, uint8_t flg, uint32_t nreg);
+@@ -170,7 +197,7 @@ private:
  
      void processImageData(const uint8_t *data, uint32_t sizeBytes);
      bool tryProcessNativeImageUploadPacket(const uint8_t *data, uint32_t sizeBytes);
@@ -1035,7 +1109,7 @@ index 4c3f641..1e5033a 100644
      void updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch);
      GSPresentationRequest buildPresentationRequestUnlocked() const;
  
-@@ -215,6 +215,9 @@ private:
+@@ -215,6 +242,9 @@ private:
      GSVertex m_vtxQueue[kMaxVerts];
      int m_vtxCount = 0;
      int m_vtxIndex = 0;
@@ -1045,8 +1119,31 @@ index 4c3f641..1e5033a 100644
  
      std::vector<uint8_t> m_displaySnapshot;
      std::mutex m_snapshotMutex;
+@@ -242,6 +272,22 @@ private:
+     bool m_debugHistoryPaused = true;
+ 
+     std::unique_ptr<GSRasterBackend> m_backend;
++
++    // Lock order: m_packetOpenMutex, then m_packetMutex. Neither is held while taking m_stateMutex.
++    bool m_asyncPackets = false;
++    std::thread m_packetThread;
++    mutable std::mutex m_packetOpenMutex;
++    mutable PacketChunk m_packetOpen;
++    mutable uint64_t m_packetVSync = 0;
++    mutable std::mutex m_packetMutex;
++    mutable std::condition_variable m_packetReady;
++    mutable std::condition_variable m_packetProgress;
++    mutable std::deque<PacketChunk> m_packetQueue;
++    mutable std::vector<PacketChunk> m_packetFree;
++    mutable size_t m_packetQueuedBytes = 0;
++    mutable uint64_t m_packetSubmitted = 0;
++    uint64_t m_packetCompleted = 0;
++    bool m_packetStop = false;
+ };
+ 
+ #endif
 diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h b/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
-index 7397a14..597a43e 100644
+index 7397a14..ce8a0f7 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
 @@ -17,6 +17,7 @@ namespace GSMem
@@ -1078,7 +1175,20 @@ index 7397a14..597a43e 100644
              }
              return (m_hasCopy ? m_bytes.data() : vram + pageBase) + (byteAddress & (kPageSize - 1u));
          }
-@@ -68,6 +79,55 @@ namespace GSMem
+@@ -49,6 +60,12 @@ namespace GSMem
+             return true;
+         }
+ 
++        // The cached page is, at least in part, a copy that VRAM may no longer match.
++        bool HasCopy() const noexcept
++        {
++            return m_hasCopy || m_partial;
++        }
++
+         void Snapshot(const uint8_t* vram) noexcept
+         {
+             std::memcpy(m_bytes.data(), vram + m_pageBase, kPageSize);
+@@ -68,6 +85,55 @@ namespace GSMem
              return !m_hasCopy || std::memcmp(m_bytes.data(), vram + m_pageBase, kPageSize) == 0;
          }
  
@@ -1134,7 +1244,7 @@ index 7397a14..597a43e 100644
          void MakeLive() noexcept
          {
              m_hasCopy = false;
-@@ -81,10 +141,13 @@ namespace GSMem
+@@ -81,10 +147,13 @@ namespace GSMem
  
          // While set, pages in the two ranges (page indices, wrapping at kPageCount) are copied when loaded
          // because the current primitive writes them; other pages cannot change meanwhile and stay in place.
@@ -1149,7 +1259,7 @@ index 7397a14..597a43e 100644
              m_copyFirst[0] = first0;
              m_copyCount[0] = count0;
              m_copyFirst[1] = first1;
-@@ -199,6 +262,10 @@ namespace GSMem
+@@ -199,6 +268,10 @@ namespace GSMem
          uint32_t m_pageBase = UINT32_MAX;
          bool m_hasCopy = false;
          bool m_copyOnMiss = false;
@@ -1161,7 +1271,7 @@ index 7397a14..597a43e 100644
          uint32_t m_tagPrimitive = 0u;
          int m_tagY = -1;
 diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
-index 836a3ff..9c73406 100644
+index 836a3ff..b35de5c 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_types.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_types.h
 @@ -254,6 +254,8 @@ struct GSPrimitiveBatch
@@ -1173,6 +1283,15 @@ index 836a3ff..9c73406 100644
  };
  
  struct GSTransferCommand
+@@ -288,6 +290,8 @@ struct GSPresentationRequest
+     GSFrameReg preferredSource{};
+     uint32_t preferredDestFbp = 0;
+     bool hasPreferredSource = false;
++    // Packets sent before this request have not reached the backend yet.
++    bool streamBehind = false;
+ };
+ 
+ struct PresentationFrame
 diff --git a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
 index 2012083..89545d0 100644
 --- a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
@@ -2551,7 +2670,7 @@ index 401e53e..d6c2f8f 100644
          const uint32_t ret = runtime
                                   ? runtime->guestHeapLimit()
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f42ccda..b0e957c 100644
+index f42ccda..d5cc78e 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -15,6 +15,9 @@
@@ -3922,26 +4041,48 @@ index f42ccda..b0e957c 100644
          }
          auto toPixel = [](double value, int offset, int lo, int hi)
          {
-@@ -1041,22 +2335,156 @@ GSCpuBackend::~GSCpuBackend()
-     WaitInFlightUnlocked();
+@@ -963,6 +2257,34 @@ namespace
+         const int sx0 = static_cast<int>(ctx.scissor.x0), sx1 = static_cast<int>(ctx.scissor.x1);
+         const int sy0 = static_cast<int>(ctx.scissor.y0), sy1 = static_cast<int>(ctx.scissor.y1);
+         PixelBounds bounds;
++#if defined(__SSE4_1__)
++        // The same in one go for the ordinary case; every value involved is exact in single precision.
++        if (sx0 <= sx1 && sy0 <= sy1)
++        {
++            const __m128 low = _mm_setr_ps(minX, minY, 0.0f, 0.0f);
++            const __m128 high = _mm_setr_ps(maxX, maxY, 0.0f, 0.0f);
++            if (_mm_movemask_ps(_mm_cmpunord_ps(low, high)) != 0)
++                return {sx0, sy0, sx1, sy1};
++            const __m128 offset = _mm_cvtepi32_ps(_mm_setr_epi32(ofx, ofy, 0, 0));
++            const __m128i firstPixel = _mm_setr_epi32(sx0, sy0, 0, 0);
++            const __m128i lastPixel = _mm_setr_epi32(sx1, sy1, 0, 0);
++            const __m128 first = _mm_cvtepi32_ps(firstPixel);
++            const __m128 last = _mm_cvtepi32_ps(lastPixel);
++            const __m128 end = _mm_add_ps(last, _mm_set1_ps(1.0f));
++            if (_mm_movemask_ps(_mm_or_ps(_mm_cmplt_ps(_mm_sub_ps(high, offset), first),
++                                          _mm_cmpgt_ps(_mm_sub_ps(low, offset), end))) != 0)
++                return bounds;
++            const auto toPixels = [&](__m128 value)
++            { return _mm_cvttps_epi32(_mm_max_ps(_mm_min_ps(_mm_sub_ps(value, offset), last), first)); };
++            const __m128i begin = toPixels(_mm_floor_ps(low));
++            const __m128i stop = toPixels(_mm_ceil_ps(high));
++            bounds.x0 = _mm_cvtsi128_si32(begin);
++            bounds.y0 = _mm_extract_epi32(begin, 1);
++            bounds.x1 = _mm_cvtsi128_si32(stop);
++            bounds.y1 = _mm_extract_epi32(stop, 1);
++            return bounds;
++        }
++#endif
+         if (std::isnan(minX) || std::isnan(maxX) || std::isnan(minY) || std::isnan(maxY))
+             return {sx0, sy0, sx1, sy1};
+         if (maxX - ofx < sx0 || minX - ofx > sx1 + 1 || maxY - ofy < sy0 || minY - ofy > sy1 + 1)
+@@ -1054,9 +2376,143 @@ uint32_t GSCpuBackend::RasterParticipants() const
+     return m_rasterParticipants != 0u ? m_rasterParticipants : defaultRasterParticipants();
  }
  
--void GSCpuBackend::SetRasterThreads(uint32_t participants)
-+void GSCpuBackend::SetRasterThreads(uint32_t participants)
-+{
-+    WaitForQueue();
-+    std::lock_guard<std::mutex> lock(m_mutex);
-+    FlushPendingUnlocked(FlushReason::Other);
-+    m_rasterParticipants = participants;
-+}
-+
-+uint32_t GSCpuBackend::RasterParticipants() const
-+{
-+    return m_rasterParticipants != 0u ? m_rasterParticipants : defaultRasterParticipants();
-+}
-+
+-void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
 +void GSCpuBackend::QueuePrimitive(const PrimitiveRef &batch, bool sameState)
-+{
+ {
 +    const GSDrawState &state = batch.state;
 +    const bool indexed = state.prim.tme && (isFourBitIndexedPsm(state.context.tex0.psm) || isEightBitIndexedPsm(state.context.tex0.psm));
 +    // Strips repeat one drawing state for many primitives. Whatever queueing the first of them decided holds
@@ -3979,17 +4120,13 @@ index f42ccda..b0e957c 100644
 +}
 +
 +bool GSCpuBackend::QueueFeedback(const PrimitiveRef &batch)
- {
--    WaitForQueue();
--    std::lock_guard<std::mutex> lock(m_mutex);
--    FlushPendingUnlocked(FlushReason::Other);
--    m_rasterParticipants = participants;
++{
 +#if defined(__SSE4_1__)
 +    // A sprite over a frame that also covers part of its texture: feedback of the frame onto itself, or a
 +    // texture whose last rows run into the frame after it. If every texel that counts lies at or after the
 +    // pixel sampling it in drawing order, or is not drawn at all, none has been drawn over yet when it is read.
 +    // Every pixel then sees memory as it was before the sprite, and all rows can be drawn at once.
-+    const GSDrawState &state = batch.state;
+     const GSDrawState &state = batch.state;
 +    const auto &ctx = state.context;
 +    if (state.prim.type != GS_PRIM_SPRITE || !state.prim.tme || (ctx.frame.psm != GS_PSM_CT32 && ctx.frame.psm != GS_PSM_CT24) ||
 +        (ctx.tex0.psm != GS_PSM_CT32 && ctx.tex0.psm != GS_PSM_CT24) || (ctx.tex0.tbp0 % 32u) != 0u ||
@@ -4057,12 +4194,10 @@ index f42ccda..b0e957c 100644
 +    (void)batch;
 +    return false;
 +#endif
- }
- 
--uint32_t GSCpuBackend::RasterParticipants() const
++}
++
 +bool GSCpuBackend::PaletteIgnoresTopBits(const GSDrawState &state, uint32_t changed)
- {
--    return m_rasterParticipants != 0u ? m_rasterParticipants : defaultRasterParticipants();
++{
 +    // Which index bits of the format each bit of the top byte is.
 +    const uint8_t psm = state.context.tex0.psm;
 +    uint32_t bits = psm == GS_PSM_T4HL ? changed & 0x0Fu : psm == GS_PSM_T4HH ? changed >> 4u : changed;
@@ -4079,16 +4214,14 @@ index f42ccda..b0e957c 100644
 +                return false;
 +    }
 +    return true;
- }
- 
--void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
++}
++
 +bool GSCpuBackend::QueueState(const GSDrawState &state, bool indexed)
- {
--    const GSDrawState &state = batch.state;
++{
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
      const uint32_t maxY = ctx.scissor.y1;
-@@ -1076,23 +2504,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1076,23 +2532,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      const bool topReader = texture.count != 0u && readsTopByteOnly(ctx.tex0.psm);
      const PageSpan frameTop = keepsTopByte(ctx.frame.psm) ? PageSpan{} : frame;
      const PageSpan depthTop = keepsTopByte(ctx.zbuf.psm) ? PageSpan{} : depth;
@@ -4107,14 +4240,16 @@ index f42ccda..b0e957c 100644
      // A pixel's colour and depth must not share memory, and the primitive must not sample anything its
      // own writes change; otherwise it is drawn alone, in order.
 -    if (spansOverlap(frame, depth) || (texture.count != 0u && (readsChanged(frame, frameTop) || readsChanged(depth, depthTop))))
-+    if (spansOverlap(frame, depth) || (texture.count != 0u && ((!ownTopIgnored && readsChanged(frame, frameTop)) || readsChanged(ownDepth, ownDepthTop))))
-     {
-         FlushPendingUnlocked(FlushReason::DrawAlone);
+-    {
+-        FlushPendingUnlocked(FlushReason::DrawAlone);
 -        GSStatTimer timer(kTimeAlone);
 -        if (gsStatsEnabled())
 -            gsStats().alonePrims.fetch_add(1u, std::memory_order_relaxed);
 -        DrawPrimitive(batch);
 -        return;
++    if (spansOverlap(frame, depth) || (texture.count != 0u && ((!ownTopIgnored && readsChanged(frame, frameTop)) || readsChanged(ownDepth, ownDepthTop))))
++    {
++        FlushPendingUnlocked(FlushReason::DrawAlone);
 +        return false;
      }
 -    const bool selfAlias = texture.count != 0u && (spansOverlap(texture, frame) || spansOverlap(texture, depth));
@@ -4122,7 +4257,7 @@ index f42ccda..b0e957c 100644
      // Tracked batches log overwritten words through direct target addressing, and rely on every
      // primitive reading a texel before writing a pixel and on all of them writing the same pages.
      const bool samplesEveryPixel = state.prim.type == GS_PRIM_SPRITE || state.prim.type == GS_PRIM_TRIANGLE ||
-@@ -1101,11 +2532,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1101,11 +2560,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      if (selfAlias && !trackable)
      {
          FlushPendingUnlocked(FlushReason::DrawAlone);
@@ -4135,7 +4270,7 @@ index f42ccda..b0e957c 100644
      }
  
      // Every queued primitive must address colour and depth the same way, so a pixel's bytes stay on the
-@@ -1176,8 +2603,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1176,8 +2631,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      markPages(m_pendingTexturePages, texture);
      if (!topReader)
          markPages(m_pendingFullTexturePages, texture);
@@ -4145,7 +4280,7 @@ index f42ccda..b0e957c 100644
      {
          const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
                                   (static_cast<uint64_t>(ctx.tex0.csa) << 16u) | (static_cast<uint64_t>(ctx.tex0.psm) << 24u) |
-@@ -1190,24 +2616,20 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1190,24 +2644,20 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
              m_pendingClutGeneration = m_clutGeneration;
              m_pendingClutKey = clutKey;
          }
@@ -4177,7 +4312,7 @@ index f42ccda..b0e957c 100644
      m_pendingRows.clear();
      m_pendingClutGeneration = UINT64_MAX;
      m_pendingClutReadIndex = 0u;
-@@ -1218,6 +2640,8 @@ void GSCpuBackend::ClearPendingUnlocked()
+@@ -1218,6 +2668,8 @@ void GSCpuBackend::ClearPendingUnlocked()
      m_pendingFullTexturePages.reset();
      m_pendingTopWritePages.reset();
      m_pendingTracked = false;
@@ -4186,7 +4321,7 @@ index f42ccda..b0e957c 100644
      m_pendingTrackable = true;
      m_pendingPixels = 0u;
      m_pendingRowWeights.fill(0u);
-@@ -1254,7 +2678,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
+@@ -1254,7 +2706,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
      for (uint32_t i = 0; i < f.bandStats.size(); ++i)
      {
          AddRasterStats(f.bandStats[i]);
@@ -4195,7 +4330,7 @@ index f42ccda..b0e957c 100644
              gsStats().undoEntries.fetch_add(m_undoLogs[i].size(), std::memory_order_relaxed);
      }
      if (f.tracked)
-@@ -1273,31 +2697,21 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1273,31 +2725,21 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
      if (statsEnabled)
          gsStats().flushes[static_cast<size_t>(reason)].fetch_add(1u, std::memory_order_relaxed);
  
@@ -4205,12 +4340,7 @@ index f42ccda..b0e957c 100644
 -    bool inlineBand = false;
 -    uint32_t livePage = 0u;
 -    if (m_pendingTracked && m_texturePageCache.MatchesVram(m_vram))
-+    // Bands read texture pages in place, which matches the cached page only while VRAM still holds the bytes
-+    // it was loaded with; otherwise the batch is drawn serially through the cache.
-+    bool banded = m_texturePageCache.MatchesVram(m_vram);
-+    m_pendingTail = {};
-+    if (banded && m_pendingTracked)
-     {
+-    {
 -        // Bands read pages in place; the serial cache state is rebuilt afterwards from VRAM.
 -        inlineBand = !parallel;
 -        parallel = true;
@@ -4220,7 +4350,12 @@ index f42ccda..b0e957c 100644
 -        parallel = false;
 -    }
 -    else if (parallel && !m_texturePageCache.LivePage(livePage) && m_texturePageCache.CachedPage(livePage))
--    {
++    // Bands read texture pages in place, which matches the cached page only while VRAM still holds the bytes
++    // it was loaded with; otherwise the batch is drawn serially through the cache.
++    bool banded = m_texturePageCache.MatchesVram(m_vram);
++    m_pendingTail = {};
++    if (banded && m_pendingTracked)
+     {
 -        // Workers read pages in place, which matches a copied page only if VRAM still holds the same bytes.
 -        if (!m_texturePageCache.MatchesVram(m_vram))
 -            parallel = false;
@@ -4239,7 +4374,7 @@ index f42ccda..b0e957c 100644
      if (statsEnabled)
      {
          GSStatCounters &stats = gsStats();
-@@ -1306,17 +2720,16 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1306,17 +2748,16 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
          stats.batchPixels[kind].fetch_add(m_pendingPixels, std::memory_order_relaxed);
      }
      GSStatTimer timer(kind == 0 ? kTimeTracked : kind == 1 ? kTimeUntracked : kTimeSerialBatch);
@@ -4263,7 +4398,7 @@ index f42ccda..b0e957c 100644
      }
      ClearPendingUnlocked();
  }
-@@ -1335,17 +2748,41 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1335,17 +2776,42 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
  
      if (!inlineBand && (!m_workers || m_workers->participants() != RasterParticipants()))
          m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
@@ -4288,6 +4423,7 @@ index f42ccda..b0e957c 100644
 +    f.tail = m_pendingTail;
 +    f.texels = m_vram;
      f.kept = m_pendingTexturePages & m_pendingWritePages;
++    f.writePages = m_pendingWritePages;
 +    if (m_pendingSnapshot)
 +    {
 +        // Laid out as local memory, so texel addresses apply unchanged; only the pages sampled are ever filled.
@@ -4310,7 +4446,7 @@ index f42ccda..b0e957c 100644
      {
          if (m_undoLogs.size() < bands)
              m_undoLogs.resize(bands);
-@@ -1360,7 +2797,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1360,7 +2826,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
      // The batch leaves the pending state, which the caller refills while the workers draw this one.
      f.prims.swap(m_pending);
      f.cluts.swap(m_pendingCluts);
@@ -4319,7 +4455,7 @@ index f42ccda..b0e957c 100644
      f.primRows.swap(m_pendingRows);
      f.clutReadIndex = m_pendingClutReadIndex;
      f.next.store(0u, std::memory_order_relaxed);
-@@ -1386,7 +2823,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1386,7 +2852,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
      raster.rowEnd = f.bands[index].end;
      raster.cache = &m_bandCaches[index];
      raster.batched = true;
@@ -4332,7 +4468,7 @@ index f42ccda..b0e957c 100644
      {
          raster.trackReads = true;
          raster.undo = &m_undoLogs[index];
-@@ -1397,15 +2838,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1397,15 +2867,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
          raster.trace = const_cast<RasterTrace *>(&f.traces[index]);
      }
      raster.stats = f.bandStats.empty() ? nullptr : const_cast<RasterStats *>(&f.bandStats[index]);
@@ -4362,7 +4498,7 @@ index f42ccda..b0e957c 100644
      }
  }
  
-@@ -1416,6 +2867,19 @@ void GSCpuBackend::FinishTracked()
+@@ -1416,6 +2896,19 @@ void GSCpuBackend::FinishTracked()
      // cache: it copies a drawn-over page when loading it, so the page it ends on can hold words as they
      // were mid-batch.
      const InFlight &f = m_inflight;
@@ -4382,7 +4518,7 @@ index f42ccda..b0e957c 100644
      const std::vector<GSMem::TexturePageCache> &caches = m_bandCaches;
      const uint32_t bands = static_cast<uint32_t>(f.bands.size());
      const std::bitset<512> &kept = f.kept;
-@@ -1517,17 +2981,131 @@ void GSCpuBackend::FinishUntracked()
+@@ -1517,17 +3010,131 @@ void GSCpuBackend::FinishUntracked()
              best = static_cast<int>(i);
      }
      uint32_t lastPage = 0u;
@@ -4518,7 +4654,7 @@ index f42ccda..b0e957c 100644
  }
  
  void GSCpuBackend::SetAsync(bool enabled)
-@@ -1556,47 +3134,121 @@ void GSCpuBackend::SetAsync(bool enabled)
+@@ -1556,47 +3163,131 @@ void GSCpuBackend::SetAsync(bool enabled)
  
  void GSCpuBackend::SetDisplayRegisters(const GSRegisters *regs)
  {
@@ -4581,16 +4717,26 @@ index f42ccda..b0e957c 100644
 +    if (tick == m_lastQueuedVSync)
 +        return;
 +    m_lastQueuedVSync = tick;
++    GSPresentationRequest display{};
++    display.pmode = m_displayRegs->pmode;
++    display.smode2 = m_displayRegs->smode2;
++    display.dispfb1 = m_displayRegs->dispfb1;
++    display.display1 = m_displayRegs->display1;
++    display.dispfb2 = m_displayRegs->dispfb2;
++    display.display2 = m_displayRegs->display2;
++    display.bgcolor = m_displayRegs->bgcolor;
++    display.vsyncTick = tick;
++    CaptureDisplay(display);
++}
++
++void GSCpuBackend::CaptureDisplay(const GSPresentationRequest &display)
++{
++    if (!m_async)
++        return;
++    std::lock_guard<StreamMutex> lock(m_openMutex);
 +    Command capture{};
 +    capture.kind = Command::Kind::CaptureFrame;
-+    capture.display.pmode = m_displayRegs->pmode;
-+    capture.display.smode2 = m_displayRegs->smode2;
-+    capture.display.dispfb1 = m_displayRegs->dispfb1;
-+    capture.display.display1 = m_displayRegs->display1;
-+    capture.display.dispfb2 = m_displayRegs->dispfb2;
-+    capture.display.display2 = m_displayRegs->display2;
-+    capture.display.bgcolor = m_displayRegs->bgcolor;
-+    capture.display.vsyncTick = tick;
++    capture.display = display;
 +    AppendCommand(std::move(capture));
 +    PublishOpenPacket();
 +}
@@ -4662,7 +4808,7 @@ index f42ccda..b0e957c 100644
      std::unique_lock<std::mutex> lock(m_queueMutex);
      const uint64_t target = m_queueSubmitted;
      m_queueProgress.wait(lock, [this, target]() { return m_queueCompleted >= target; });
-@@ -1605,55 +3257,117 @@ void GSCpuBackend::WaitForQueue() const
+@@ -1605,55 +3296,117 @@ void GSCpuBackend::WaitForQueue() const
  void GSCpuBackend::RunQueue()
  {
      ThreadNaming::SetCurrentThreadName("GSThread");
@@ -4799,7 +4945,7 @@ index f42ccda..b0e957c 100644
      case Command::Kind::LoadClut:
          category = kTimeClut;
          break;
-@@ -1675,9 +3389,6 @@ void GSCpuBackend::Execute(Command &command)
+@@ -1675,9 +3428,6 @@ void GSCpuBackend::Execute(Command &command)
      GSStatTimer timer(category);
      switch (command.kind)
      {
@@ -4809,7 +4955,7 @@ index f42ccda..b0e957c 100644
      case Command::Kind::LoadClut:
          LoadClutNow(command.tex0, command.texclut);
          break;
-@@ -1723,10 +3434,7 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
+@@ -1723,14 +3473,22 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
      }
      if (batch.vertexCount == 0u)
          return;
@@ -4818,10 +4964,25 @@ index f42ccda..b0e957c 100644
 -    command.batch = batch;
 -    Enqueue(std::move(command));
 +    EnqueuePrimitive(batch);
++}
++
++namespace
++{
++    // TEX0/TEX2 writes that never touch the palette, whatever the CBP registers hold.
++    bool isPaletteLoad(const GSTex0Reg &tex0)
++    {
++        return (isFourBitIndexedPsm(tex0.psm) || isEightBitIndexedPsm(tex0.psm)) && tex0.cld >= 1u && tex0.cld <= 5u;
++    }
  }
  
  void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
-@@ -1740,7 +3448,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+ {
++    if (!isPaletteLoad(tex0))
++        return;
+     if (!m_async)
+     {
+         LoadClutNow(tex0, texclut);
+@@ -1740,7 +3498,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
      command.kind = Command::Kind::LoadClut;
      command.tex0 = tex0;
      command.texclut = texclut;
@@ -4830,7 +4991,7 @@ index f42ccda..b0e957c 100644
  }
  
  void GSCpuBackend::BeginTransfer(const GSTransferCommand &transfer)
-@@ -1775,7 +3483,9 @@ void GSCpuBackend::Flush()
+@@ -1775,7 +3533,9 @@ void GSCpuBackend::Flush()
  {
      // Queued commands are already on their way and the GS thread rasterizes batches when it runs dry;
      // waiting is left to Sync and to the readers.
@@ -4841,7 +5002,7 @@ index f42ccda..b0e957c 100644
          FlushNow();
  }
  
-@@ -1788,7 +3498,7 @@ void GSCpuBackend::TextureFlush()
+@@ -1788,7 +3548,7 @@ void GSCpuBackend::TextureFlush()
      }
      Command command;
      command.kind = Command::Kind::TextureFlush;
@@ -4850,7 +5011,7 @@ index f42ccda..b0e957c 100644
  }
  
  void GSCpuBackend::Sync(GSSyncReason reason)
-@@ -1898,6 +3608,11 @@ void GSCpuBackend::ResetUnlocked()
+@@ -1898,6 +3658,11 @@ void GSCpuBackend::ResetUnlocked()
  void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
  {
      std::lock_guard<std::mutex> lock(m_mutex);
@@ -4862,7 +5023,7 @@ index f42ccda..b0e957c 100644
      if (!m_vram || batch.vertexCount == 0u)
          return;
      if (gsStatsEnabled())
-@@ -1907,7 +3622,7 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+@@ -1907,68 +3672,66 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
              gsStats().texturedPrims.fetch_add(1u, std::memory_order_relaxed);
      }
      if (RasterParticipants() > 1u)
@@ -4871,7 +5032,132 @@ index f42ccda..b0e957c 100644
      else
          DrawPrimitive(batch);
  }
-@@ -2117,7 +3832,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
+ 
++bool GSCpuBackend::CacheAheadOfInFlight(bool readsItsPages)
++{
++    if (!m_inflight.active)
++        return true;
++    // A tracked batch settles the cache from its own reads. An untracked one leaves it on a page read in
++    // place, which is as good as any other page read in place, unless it already holds a copy: then only
++    // finishing the batch tells whether that copy survives.
++    if (m_inflight.tracked || m_texturePageCache.HasCopy() || readsItsPages)
++        return false;
++    // What follows in the stream moves the cache on, so where the batch would have left it is moot.
++    m_inflight.clutReadIndex = m_inflight.prims.size();
++    return true;
++}
++
+ void GSCpuBackend::LoadClutNow(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    // The load reads VRAM through the texture cache, which a batch in flight still draws and settles.
+-    WaitInFlightUnlocked();
+-    if (!m_pending.empty())
+-    {
+-        // Queued primitives captured their palettes, so the load can run now unless it reads memory they
+-        // will draw, or a stale cached page would make it read differently than after drawing them.
+-        const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
+-        const uint32_t maxX = tex0.csm == 0u ? 15u : (static_cast<uint32_t>(texclut.cou) << 4u) + 255u;
+-        const uint32_t maxY = tex0.csm == 0u ? 15u : texclut.cov;
+-        if (anyPage(m_pendingWritePages, pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY)) ||
+-            !m_texturePageCache.MatchesVram(m_vram))
+-            FlushPendingUnlocked(FlushReason::Clut);
+-    }
+-    if (!m_vram || (!isFourBitIndexedPsm(tex0.psm) && !isEightBitIndexedPsm(tex0.psm)))
++    if (!m_vram || !isPaletteLoad(tex0))
+         return;
+-
+-    switch (tex0.cld)
++    // CLD 2 and 4 use CBP0, 3 and 5 use CBP1; 4 and 5 load only when the base changed.
++    if (tex0.cld != 1u)
+     {
+-    case 0u:
+-    case 6u:
+-    case 7u:
+-        return;
+-    case 1u:
+-        break;
+-    case 2u:
+-        m_clutCbp[0] = tex0.cbp;
+-        break;
+-    case 3u:
+-        m_clutCbp[1] = tex0.cbp;
+-        break;
+-    case 4u:
+-        if (m_clutCbp[0] == tex0.cbp)
+-            return;
+-        m_clutCbp[0] = tex0.cbp;
+-        break;
+-    case 5u:
+-        if (m_clutCbp[1] == tex0.cbp)
++        uint32_t &base = m_clutCbp[tex0.cld & 1u];
++        if (tex0.cld >= 4u && base == tex0.cbp)
+             return;
+-        m_clutCbp[1] = tex0.cbp;
+-        break;
+-    default:
+-        return;
++        base = tex0.cbp;
+     }
+ 
+-    // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes. A tracked
+-    // batch accounts for that read when it is drawn by bands (in parallel, or as one band on this thread when
+-    // small), which it will be while the cache stays a faithful copy; otherwise it is drawn before the load.
+-    // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
++    // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes.
+     const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+-    if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
++    if (!readsVram)
++        return;
++
++    const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
++    const uint32_t maxX = tex0.csm == 0u ? 15u : (static_cast<uint32_t>(texclut.cou) << 4u) + 255u;
++    const uint32_t maxY = tex0.csm == 0u ? 15u : texclut.cov;
++    const PageSpan source = pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY);
++    // The load reads VRAM through the texture cache, which a batch in flight may still draw or settle.
++    if (!CacheAheadOfInFlight(anyPage(m_inflight.writePages, source)))
++        WaitInFlightUnlocked();
++    // Queued primitives captured their palettes, so the load can run now unless it reads memory they
++    // will draw, or a stale cached page would make it read differently than after drawing them.
++    if (!m_pending.empty() && (anyPage(m_pendingWritePages, source) || !m_texturePageCache.MatchesVram(m_vram)))
+         FlushPendingUnlocked(FlushReason::Clut);
++
++    // A tracked batch accounts for this read when it is drawn by bands (in parallel, or as one band on this
++    // thread when small), which it will be while the cache stays a faithful copy.
++    // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
++    const std::array<uint16_t, 512> previous = m_clut;
++    const uint64_t generation = m_clutGeneration;
+     LoadClutUnlocked(tex0, texclut);
+-    if (readsVram)
+-        m_pendingClutReadIndex = m_pending.size();
++    // Games reload the palette they already have; keeping its generation keeps the batch going.
++    if (m_clut == previous)
++        m_clutGeneration = generation;
++    m_pendingClutReadIndex = m_pending.size();
+ }
+ 
+ void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+@@ -2029,7 +3792,18 @@ void GSCpuBackend::FlushNow()
+ void GSCpuBackend::TextureFlushNow()
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::TextureFlush);
++    if (!CacheAheadOfInFlight(false))
++        WaitInFlightUnlocked();
++    if (!m_pending.empty())
++    {
++        // Primitives that sample nothing the batch draws read the same texels on either side of the flush.
++        // What the flush leaves behind is an empty cache, unless something after it samples: the same rule
++        // as for a palette load.
++        if (m_pendingTracked || m_pendingFeedback || !m_texturePageCache.MatchesVram(m_vram))
++            FlushPendingUnlocked(FlushReason::TextureFlush);
++        else
++            m_pendingClutReadIndex = m_pending.size();
++    }
+     m_texturePageCache.Invalidate();
+ }
+ 
+@@ -2117,7 +3891,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
      return result;
  }
  
@@ -4880,7 +5166,7 @@ index f42ccda..b0e957c 100644
  {
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
-@@ -2144,10 +3859,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
+@@ -2144,10 +3918,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
          const PageSpan texture = pageSpan(tex.tbp0, tex.tbw, tex.psm, 0u, 0u, extentU - 1u, extentV - 1u);
          copyOnMiss = spansOverlap(texture, frame) || spansOverlap(texture, depth);
      }
@@ -4897,7 +5183,7 @@ index f42ccda..b0e957c 100644
  {
      const GSDrawState &state = batch.state;
      const auto &ctx = state.context;
-@@ -2257,25 +3976,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
+@@ -2257,25 +4035,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
          }
      });
  
@@ -4951,7 +5237,7 @@ index f42ccda..b0e957c 100644
  {
      const GSDrawState &state = batch.state;
      switch (state.prim.type)
-@@ -2376,6 +4118,8 @@ struct GSCpuBackend::PixelPipeline
+@@ -2376,6 +4177,8 @@ struct GSCpuBackend::PixelPipeline
      std::vector<UndoEntry> *undo = nullptr;
      const std::bitset<512> *undoPages = nullptr;
      uint32_t primitive = 0;
@@ -4960,7 +5246,7 @@ index f42ccda..b0e957c 100644
  };
  
  void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uint8_t r, uint8_t g, uint8_t b, uint8_t a, uint8_t fog)
-@@ -2666,6 +4410,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2666,6 +4469,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  framePixel = m_vram + frameOffset();
              if (pipe.undo)
                  RecordUndo(pipe, framePixel, x, y);
@@ -4969,7 +5255,7 @@ index f42ccda..b0e957c 100644
              writeTarget(fpsm, framePixel, pixel);
          }
          else
-@@ -2682,6 +4428,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2682,6 +4487,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  depthPixel = m_vram + depthOffset();
              if (pipe.undo)
                  RecordUndo(pipe, depthPixel, x, y);
@@ -4978,7 +5264,7 @@ index f42ccda..b0e957c 100644
              writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
          }
          else
-@@ -2919,6 +4667,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+@@ -2919,6 +4726,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
      pipe.undo = raster.undo;
      pipe.undoPages = raster.undoPages;
      pipe.primitive = raster.primitive;
@@ -4987,7 +5273,7 @@ index f42ccda..b0e957c 100644
      return pipe;
  }
  
-@@ -3176,49 +4926,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
+@@ -3176,49 +4985,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
             (static_cast<uint32_t>(a) << 24);
  }
  
@@ -5042,7 +5328,7 @@ index f42ccda..b0e957c 100644
  
      uint8_t r = v1.r, g = v1.g, b = v1.b, a = v1.a;
      uint64_t writtenPixels = 0u;
-@@ -3226,73 +4944,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3226,73 +5003,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      if (state.prim.tme)
      {
          const auto &tex = ctx.tex0;
@@ -5119,7 +5405,7 @@ index f42ccda..b0e957c 100644
  
              if (raster.batched)
              {
-@@ -3380,7 +5042,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3380,7 +5101,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      }
  }
  
@@ -5128,7 +5414,7 @@ index f42ccda..b0e957c 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -3420,50 +5082,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3420,50 +5141,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
      const float invAbsDenom = 1.0f / std::fabs(denom);
      constexpr float kEdgeEpsilon = 1.0e-4f;
  
@@ -5180,7 +5466,7 @@ index f42ccda..b0e957c 100644
  
      uint64_t insidePixels = 0u;
      uint64_t writtenPixels = 0u;
-@@ -3473,18 +5092,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3473,18 +5151,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
          float py = static_cast<float>(y) + 0.5f;
          int spanX0 = minX;
          int spanX1 = maxX;
@@ -5200,7 +5486,7 @@ index f42ccda..b0e957c 100644
          if (spanX0 > spanX1)
              continue;
          testedPixels += static_cast<uint64_t>(spanX1 - spanX0 + 1);
-@@ -3707,7 +5315,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3707,7 +5374,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
  #pragma float_control(pop)
  #endif
  
@@ -5209,17 +5495,24 @@ index f42ccda..b0e957c 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -4207,6 +5815,9 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
-     bool behind = false;
+@@ -4204,11 +5871,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+     // display conversion without holding the producer-side raster lock.
+     thread_local std::vector<uint8_t> snapshot;
+     GSPresentationRequest shown = request;
+-    bool behind = false;
++    bool behind = request.streamBehind;
      if (m_async)
      {
 +        // The game may have stopped drawing with its last few commands still being gathered.
 +        if (std::unique_lock<StreamMutex> open(m_openMutex, std::try_to_lock); open.owns_lock())
 +            PublishOpenPacket();
          std::lock_guard<std::mutex> lock(m_queueMutex);
-         behind = m_queueCompleted < m_queueSubmitted;
+-        behind = m_queueCompleted < m_queueSubmitted;
++        behind = behind || m_queueCompleted < m_queueSubmitted;
      }
-@@ -4353,12 +5964,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     bool captured = false;
+     {
+@@ -4353,12 +6023,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
  
      const GSFrameReg &displayFrame = valid1 ? displayFrame1 : displayFrame2;
      const GSDisplayReadOrigin &origin = valid1 ? origin1 : origin2;
@@ -5297,10 +5590,34 @@ index f42ccda..b0e957c 100644
      result.sourceFbp = selected.fbp;
      return result;
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..ccf6149 100644
+index 9281d5f..535d10e 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-@@ -127,6 +127,7 @@ void GS::reset()
+@@ -1,9 +1,11 @@
+ #include "runtime/gs/gs_frontend.h"
+ #include "runtime/gs/gs_cpu_backend.h"
+ #include "ps2_log.h"
++#include "ThreadNaming.h"
+ #include "runtime/ps2_memory.h"
+ #include <atomic>
+ #include <algorithm>
++#include <type_traits>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstring>
+@@ -113,6 +115,7 @@ GS::GS()
+ 
+ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
+ {
++    drainPackets();
+     m_localMemoryStorage = vram;
+     m_localMemorySize = vramSize;
+     m_privRegs = privRegs;
+@@ -124,9 +127,11 @@ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
+ 
+ void GS::reset()
+ {
++    drainPackets();
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      std::memset(m_ctx, 0, sizeof(m_ctx));
      m_prim = {};
@@ -5308,7 +5625,282 @@ index 9281d5f..ccf6149 100644
      m_primRegister = {};
      m_prmodeRegister = {};
      m_curR = 0x80;
-@@ -647,6 +648,8 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -197,6 +202,7 @@ GSContext &GS::activeContext()
+ 
+ void GS::snapshotVRAM()
+ {
++    drainPackets();
+     // Presentation/debug snapshots run outside m_stateMutex so the EE can keep
+     // feeding the GS while a backend performs host-side conversion. Keep the
+     // selected backend alive and unswappable for the duration of the call.
+@@ -475,6 +481,7 @@ void GS::recordPresentDebugEventUnlocked(uint32_t displayFbp, uint32_t sourceFbp
+ 
+ bool GS::getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!m_hasPreferredDisplaySource)
+     {
+@@ -527,6 +534,7 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+ void GS::latchHostPresentationFrame()
+ {
+     GSPresentationRequest request{};
++    const bool streamBehind = packetsPending();
+     {
+         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+         if (!m_backend || !m_privRegs)
+@@ -538,6 +546,7 @@ void GS::latchHostPresentationFrame()
+             return;
+         }
+         request = buildPresentationRequestUnlocked();
++        request.streamBehind = streamBehind;
+     }
+ 
+     PresentationFrame frame{};
+@@ -638,7 +647,242 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+     return true;
+ }
+ 
++namespace
++{
++    // Chunks are handed over when this full: large enough that waking the thread costs little per packet.
++    constexpr size_t kPacketChunkBytes = 32u * 1024u;
++    // The producer waits beyond this, about two frames of dense geometry.
++    constexpr size_t kMaxQueuedPacketBytes = 4u * 1024u * 1024u;
++
++    // True if the packet writes a register whose effect the guest can observe outside the GS stream.
++    bool touchesPrivilegedState(const uint8_t *data, uint32_t sizeBytes)
++    {
++        uint64_t offset = 0u;
++        while (offset + 16u <= sizeBytes)
++        {
++            const uint64_t tagLo = loadLE64(data + offset);
++            const uint64_t tagHi = loadLE64(data + offset + 8u);
++            offset += 16u;
++            const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
++            const uint32_t format = static_cast<uint32_t>(tagLo >> 58u) & 3u;
++            uint32_t nreg = static_cast<uint32_t>(tagLo >> 60u);
++            if (nreg == 0u)
++                nreg = 16u;
++            if (format == GIF_FMT_PACKED)
++            {
++                for (uint32_t r = 0u; r < nreg; ++r)
++                {
++                    if (((tagHi >> (r * 4u)) & 0xFu) != 0xEu)
++                        continue;
++                    for (uint32_t loop = 0u; loop < nloop; ++loop)
++                    {
++                        const uint64_t at = offset + (static_cast<uint64_t>(loop) * nreg + r) * 16u;
++                        if (at + 16u > sizeBytes)
++                            break;
++                        const uint8_t address = data[at + 8u];
++                        if (address >= 0x59u && address <= GS_REG_LABEL)
++                            return true;
++                    }
++                }
++                offset += static_cast<uint64_t>(nloop) * nreg * 16u;
++            }
++            else if (format == GIF_FMT_REGLIST)
++                offset += ((static_cast<uint64_t>(nloop) * nreg + 1u) & ~1ull) * 8u;
++            else
++                offset += static_cast<uint64_t>(nloop) * 16u;
++        }
++        return false;
++    }
++}
++
++GS::~GS()
++{
++    setAsyncPackets(false);
++}
++
++void GS::setAsyncPackets(bool enabled)
++{
++    if (enabled == m_asyncPackets)
++        return;
++    if (enabled)
++    {
++        m_packetStop = false;
++        m_packetVSync = m_privRegs ? m_privRegs->vsyncTick.load(std::memory_order_acquire) : 0u;
++        m_asyncPackets = true;
++        m_packetThread = std::thread([this]() { runPackets(); });
++        return;
++    }
++    drainPackets();
++    {
++        std::lock_guard<std::mutex> lock(m_packetMutex);
++        m_packetStop = true;
++    }
++    m_packetReady.notify_all();
++    m_packetThread.join();
++    m_asyncPackets = false;
++}
++
++uint8_t *GS::appendPacket(uint32_t headerSize, size_t payloadBytes) const
++{
++    static_assert(sizeof(PacketHeader) == 16u);
++    const size_t start = m_packetOpen.size();
++    m_packetOpen.resize(start + sizeof(PacketHeader) + ((payloadBytes + 15u) & ~size_t{15u}));
++    const PacketHeader header{headerSize, _MM_GET_ROUNDING_MODE(), 0u};
++    std::memcpy(m_packetOpen.data() + start, &header, sizeof(header));
++    return m_packetOpen.data() + start + sizeof(header);
++}
++
++void GS::noteVSync() const
++{
++    // Nothing was sent since the vblank, so this stream position is the vblank itself.
++    if (!m_privRegs)
++        return;
++    const uint64_t tick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
++    if (tick == m_packetVSync)
++        return;
++    m_packetVSync = tick;
++    GSPresentationRequest display{};
++    display.pmode = m_privRegs->pmode;
++    display.smode2 = m_privRegs->smode2;
++    display.dispfb1 = m_privRegs->dispfb1;
++    display.display1 = m_privRegs->display1;
++    display.dispfb2 = m_privRegs->dispfb2;
++    display.display2 = m_privRegs->display2;
++    display.bgcolor = m_privRegs->bgcolor;
++    display.vsyncTick = tick;
++    static_assert(std::is_trivially_copyable_v<GSPresentationRequest>);
++    std::memcpy(appendPacket(0u, sizeof(display)), &display, sizeof(display));
++    publishPackets();
++}
++
++void GS::publishPackets() const
++{
++    if (m_packetOpen.empty())
++        return;
++    {
++        std::unique_lock<std::mutex> lock(m_packetMutex);
++        m_packetProgress.wait(lock, [this]() { return m_packetQueuedBytes < kMaxQueuedPacketBytes; });
++        m_packetQueuedBytes += m_packetOpen.size();
++        ++m_packetSubmitted;
++        m_packetQueue.push_back(std::move(m_packetOpen));
++        m_packetOpen = {};
++        if (!m_packetFree.empty())
++        {
++            m_packetOpen = std::move(m_packetFree.back());
++            m_packetFree.pop_back();
++        }
++    }
++    m_packetReady.notify_one();
++}
++
++void GS::drainPackets() const
++{
++    if (!m_asyncPackets || std::this_thread::get_id() == m_packetThread.get_id())
++        return;
++    {
++        std::lock_guard<std::mutex> open(m_packetOpenMutex);
++        noteVSync();
++        publishPackets();
++    }
++    std::unique_lock<std::mutex> lock(m_packetMutex);
++    const uint64_t target = m_packetSubmitted;
++    m_packetProgress.wait(lock, [this, target]() { return m_packetCompleted >= target; });
++}
++
++bool GS::packetsPending() const
++{
++    if (!m_asyncPackets)
++        return false;
++    // The game may have stopped drawing with its last packets still being gathered.
++    bool gathering = true;
++    if (std::unique_lock<std::mutex> open(m_packetOpenMutex, std::try_to_lock); open.owns_lock())
++    {
++        publishPackets();
++        gathering = false;
++    }
++    std::lock_guard<std::mutex> lock(m_packetMutex);
++    return gathering || m_packetCompleted < m_packetSubmitted;
++}
++
++void GS::runPackets()
++{
++    ThreadNaming::SetCurrentThreadName("GIFThread");
++    std::unique_lock<std::mutex> lock(m_packetMutex);
++    for (;;)
++    {
++        m_packetReady.wait(lock, [this]() { return m_packetStop || !m_packetQueue.empty(); });
++        if (m_packetQueue.empty())
++            return;
++        PacketChunk chunk = std::move(m_packetQueue.front());
++        m_packetQueue.pop_front();
++        lock.unlock();
++        try
++        {
++            executeChunk(chunk);
++        }
++        catch (const std::exception &error)
++        {
++            // Nothing on this thread may unwind past the queue, or readers would wait forever.
++            std::cerr << "[GS] GIF packet failed: " << error.what() << std::endl;
++        }
++        const size_t bytes = chunk.size();
++        chunk.clear();
++        lock.lock();
++        m_packetQueuedBytes -= bytes;
++        ++m_packetCompleted;
++        if (m_packetFree.size() < 16u)
++            m_packetFree.push_back(std::move(chunk));
++        m_packetProgress.notify_all();
++    }
++}
++
++void GS::executeChunk(const PacketChunk &chunk)
++{
++    size_t offset = 0u;
++    while (offset < chunk.size())
++    {
++        PacketHeader header;
++        std::memcpy(&header, chunk.data() + offset, sizeof(header));
++        offset += sizeof(header);
++        if (header.sizeBytes == 0u)
++        {
++            GSPresentationRequest display;
++            std::memcpy(&display, chunk.data() + offset, sizeof(display));
++            offset += (sizeof(display) + 15u) & ~size_t{15u};
++            std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++            if (m_backend)
++                m_backend->CaptureDisplay(display);
++            continue;
++        }
++        _MM_SET_ROUNDING_MODE(header.roundingMode);
++        processGIFPacketNow(chunk.data() + offset, header.sizeBytes);
++        offset += (static_cast<size_t>(header.sizeBytes) + 15u) & ~size_t{15u};
++    }
++}
++
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
++{
++    if (!m_asyncPackets)
++    {
++        processGIFPacketNow(data, sizeBytes);
++        return;
++    }
++    if (!data || sizeBytes < 16u)
++        return;
++    if (touchesPrivilegedState(data, sizeBytes))
++    {
++        drainPackets();
++        processGIFPacketNow(data, sizeBytes);
++        return;
++    }
++    std::lock_guard<std::mutex> open(m_packetOpenMutex);
++    noteVSync();
++    std::memcpy(appendPacket(sizeBytes, sizeBytes), data, sizeBytes);
++    if (m_packetOpen.size() >= kPacketChunkBytes)
++        publishPackets();
++}
++
++void GS::processGIFPacketNow(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16 || !m_backend)
+@@ -647,6 +891,8 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
      if (tryProcessNativeImageUploadPacket(data, sizeBytes))
          return;
  
@@ -5317,7 +5909,31 @@ index 9281d5f..ccf6149 100644
      PS2_IF_AGRESSIVE_LOGS({
          const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
          if (packetIndex < 48u)
-@@ -1138,6 +1141,22 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+@@ -739,6 +985,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ 
+ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16u || !m_backend)
+         return false;
+@@ -784,6 +1031,7 @@ void GS::uploadImageNative(uint64_t bitbltbuf,
+                            const uint8_t *data,
+                            uint32_t sizeBytes)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     uploadImageNativeUnlocked(bitbltbuf, trxpos, trxreg, trxdir, data, sizeBytes);
+ }
+@@ -1062,6 +1310,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+ 
+ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     writeRegisterUnlocked(regAddr, value);
+ }
+@@ -1138,6 +1387,22 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
          }
      });
  
@@ -5340,7 +5956,7 @@ index 9281d5f..ccf6149 100644
      switch (regAddr)
      {
      case GS_REG_PRIM:
-@@ -1575,7 +1594,7 @@ void GS::vertexKick(bool drawing)
+@@ -1575,7 +1840,7 @@ void GS::vertexKick(bool drawing)
  
      if (drawing && m_backend)
      {
@@ -5349,7 +5965,49 @@ index 9281d5f..ccf6149 100644
          updatePreferredDisplaySourceForDraw(batch);
          m_backend->Submit(batch);
          recordDrawDebugEventUnlocked(needed);
-@@ -1675,30 +1694,35 @@ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_
+@@ -1617,24 +1882,28 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
+ 
+ bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend && m_backend->ClearFramebuffer(m_ctx[(contextIndex != 0u) ? 1 : 0], rgba);
+ }
+ 
+ bool GS::clearActiveFramebuffer(uint32_t rgba)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend && m_backend->ClearFramebuffer(activeContext(), rgba);
+ }
+ 
+ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
+ }
+ 
+ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+ {
++    drainPackets();
+     if (!backend)
+         backend = std::make_unique<GSCpuBackend>();
+ 
+@@ -1664,41 +1933,48 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+ 
+ uint32_t GS::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend ? m_backend->ReadVram(psm, base, bw, x, y) : 0u;
+ }
+ 
+ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+ {
++    drainPackets();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (m_backend)
          m_backend->WriteVram(psm, base, bw, x, y, value);
  }
  
@@ -5428,7 +6086,7 @@ index e69e2f0..3844e2e 100644
                  {
                      // The other three reads would hit the page without changing anything but the recorded reads.
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-index 70af41d..1971937 100644
+index 70af41d..4f961e1 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 @@ -72,7 +72,7 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
@@ -5440,7 +6098,7 @@ index 70af41d..1971937 100644
              ratio = 1.0 + std::clamp(deviation, -1.0, 1.0) * kMaxDeviation;
      }
  
-@@ -114,6 +114,137 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+@@ -114,27 +114,174 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
  namespace
  {
      constexpr unsigned int kSpu2SampleRate = 48000u;
@@ -5523,11 +6181,15 @@ index 70af41d..1971937 100644
 +        constexpr size_t kChunk = 120u;
 +        const size_t target = m_ring.targetLatency();
 +        const size_t queued = m_ring.available() + pending();
-+        // Proportional control: the emptier the queue, the more of the output is repeated audio.
-+        // The balance point at 0.7x speed is a queue of about half the target.
++        // A dip of a second or so is absorbed by the queue, which a stretch too slight to notice then
++        // refills. Only below half the target does control become proportional: the emptier the queue,
++        // the more of the output is repeated audio.
 +        constexpr double kDeadBand = 0.1;
++        constexpr double kAbsorb = 0.5;
++        constexpr double kRefill = 0.02;
 +        const double shortfall = target == 0u ? 0.0 : 1.0 - static_cast<double>(queued) / static_cast<double>(target);
-+        const double stretch = std::clamp((shortfall - kDeadBand) / 0.75, 0.0, 1.0);
++        const double stretch = shortfall <= kDeadBand ? 0.0
++                                                      : std::clamp((shortfall - kAbsorb) / 0.35, kRefill, 1.0);
 +        if (stretch == 0.0)
 +            m_debt = 0.0;
 +
@@ -5578,7 +6240,11 @@ index 70af41d..1971937 100644
      // 250 ms of headroom, 40 ms to (re)start, playback rate held around 100 ms of queue, and never more
      // than 200 ms behind the game. A 5% rate swing covers the few percent the IOP's emulated 48 kHz
      // drifts from the device (fast at the title, slow when the EE misses vblanks) without cutting audio.
-@@ -124,17 +255,29 @@ namespace
+     constexpr size_t kRingFrames = kSpu2SampleRate / 4u;
+     constexpr size_t kPrebufferFrames = kSpu2SampleRate / 25u;
+-    constexpr size_t kTargetLatencyFrames = kSpu2SampleRate / 10u;
++    constexpr size_t kTargetLatencyFrames = kSpu2SampleRate / 8u;
+     constexpr size_t kMaxLatencyFrames = kSpu2SampleRate / 5u;
  
      // raylib audio callbacks carry no user pointer.
      std::atomic<Spu2FrameRing *> g_activeRing{nullptr};
@@ -5611,7 +6277,7 @@ index 70af41d..1971937 100644
      }
  #endif
  }
-@@ -164,6 +307,7 @@ uint64_t spu2AudioLatencyDroppedFrames()
+@@ -164,6 +311,7 @@ uint64_t spu2AudioLatencyDroppedFrames()
  struct Spu2AudioOutput::Impl
  {
      Spu2FrameRing ring{kRingFrames, kPrebufferFrames, kMaxLatencyFrames, kTargetLatencyFrames};
@@ -5619,7 +6285,7 @@ index 70af41d..1971937 100644
      bool started = false;
      bool unavailable = false;
  #if !defined(PLATFORM_VITA)
-@@ -185,6 +329,7 @@ struct Spu2AudioOutput::Impl
+@@ -185,6 +333,7 @@ struct Spu2AudioOutput::Impl
              return;
          }
          g_activeRing.store(&ring, std::memory_order_release);
@@ -5627,7 +6293,7 @@ index 70af41d..1971937 100644
          SetAudioStreamCallback(stream, &fillHostAudio);
          PlayAudioStream(stream);
          started = true;
-@@ -197,6 +342,7 @@ struct Spu2AudioOutput::Impl
+@@ -197,6 +346,7 @@ struct Spu2AudioOutput::Impl
          if (started)
          {
              StopAudioStream(stream);
@@ -5895,7 +6561,7 @@ index 8590f14..fb02530 100644
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..e571ef0 100644
+index e60e0ba..8bde0cd 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -94,7 +94,7 @@ namespace
@@ -5907,7 +6573,23 @@ index e60e0ba..e571ef0 100644
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
      constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
-@@ -704,6 +704,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
+@@ -412,7 +412,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+             ++s_hostFrames;
+             const auto now = std::chrono::steady_clock::now();
+             const double elapsed = std::chrono::duration<double>(now - s_lastReport).count();
+-            if (elapsed >= 5.0)
++            // PS2X_PERF_INTERVAL=<seconds> shortens the window: a dip of a second hides in five.
++            static const double s_interval = []()
++            {
++                const char *value = std::getenv("PS2X_PERF_INTERVAL");
++                const double seconds = value ? std::atof(value) : 0.0;
++                return seconds > 0.0 ? seconds : 5.0;
++            }();
++            if (elapsed >= s_interval)
+             {
+                 const uint64_t underruns = spu2AudioUnderruns();
+                 const uint64_t audioDrops = spu2AudioLatencyDroppedFrames();
+@@ -704,6 +711,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
      return m_iopSubsystem->debugSnapshot();
  }
  
@@ -5919,7 +6601,7 @@ index e60e0ba..e571ef0 100644
  uint32_t PS2Runtime::allocateIopMemory(uint32_t size, uint32_t alignment)
  {
      return m_iopSubsystem ? m_iopSubsystem->allocateMemory(size, alignment) : 0u;
-@@ -2095,7 +2100,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2095,7 +2107,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
      base &= ~(normalizedAlignment - 1u);
      if (base < m_asyncCallbackStackFloor || base >= top)
      {
@@ -5937,8 +6619,23 @@ index e60e0ba..e571ef0 100644
      }
  
      m_asyncCallbackStackTop = base;
+@@ -2478,8 +2499,13 @@ void PS2Runtime::run()
+         {
+             auto backend = std::make_unique<GSCpuBackend>();
+             backend->SetAsync(true);
+-            backend->SetDisplayRegisters(&m_memory.gs());
++            // PS2X_GIF_ASYNC=0 keeps decoding GIF packets on the game thread.
++            const char *gifSetting = std::getenv("PS2X_GIF_ASYNC");
++            const bool asyncPackets = !gifSetting || gifSetting[0] != '0';
++            if (!asyncPackets)
++                backend->SetDisplayRegisters(&m_memory.gs());
+             m_gs.setRasterBackend(std::move(backend));
++            m_gs.setAsyncPackets(asyncPackets);
+         }
+     }
+ 
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index a3280a8..e7fa757 100644
+index a3280a8..843c99b 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 @@ -1,7 +1,9 @@
@@ -5951,7 +6648,7 @@ index a3280a8..e7fa757 100644
  
  enum VIFCmd : uint8_t
  {
-@@ -31,6 +33,167 @@ namespace
+@@ -31,6 +33,191 @@ namespace
  {
      constexpr uint8_t kGifFmtImage = 2u;
  
@@ -6046,6 +6743,30 @@ index a3280a8..e7fa757 100644
 +        return blend;
 +    }
 +
++    // Display lists unpack many short runs under one mask; rebuild the blend only when its inputs change.
++    const UnpackBlend &cachedUnpackBlend(uint32_t mask, const uint32_t *row, const uint32_t *col, bool addRow)
++    {
++        struct Cache
++        {
++            uint32_t key[10]{};
++            bool valid = false;
++            UnpackBlend blend{};
++        };
++        static thread_local Cache cache;
++        uint32_t key[10];
++        key[0] = mask;
++        key[1] = addRow ? 1u : 0u;
++        std::memcpy(key + 2, row, 16u);
++        std::memcpy(key + 6, col, 16u);
++        if (!cache.valid || std::memcmp(key, cache.key, sizeof(key)) != 0)
++        {
++            std::memcpy(cache.key, key, sizeof(key));
++            cache.blend = makeUnpackBlend(mask, row, col, addRow);
++            cache.valid = true;
++        }
++        return cache.blend;
++    }
++
 +    template <uint32_t Format, bool ZeroExtend>
 +    void unpackBlendRun(uint8_t *vuData, const uint8_t *src, uint32_t address, uint32_t count, uint32_t cl, uint32_t wl,
 +                        const UnpackBlend &blend)
@@ -6119,7 +6840,7 @@ index a3280a8..e7fa757 100644
      uint32_t pendingGifImageQwc(const uint8_t *data, uint32_t sizeBytes)
      {
          if (!data || sizeBytes < 16u)
-@@ -575,6 +738,25 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -575,6 +762,25 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
              {
                  const uint8_t *srcBase = data + pos;
@@ -6138,7 +6859,7 @@ index a3280a8..e7fa757 100644
 +                {
 +                    const bool addRow = addMode == 1u && (opcode & 0xFu) != 0xFu;
 +                    run(m_vu1Data, srcBase, vuAddr, writeVectorCount, cl, wl,
-+                        makeUnpackBlend(maskEnable ? vif1_regs.mask : 0u, vif1_regs.row, vif1_regs.col, addRow));
++                        cachedUnpackBlend(maskEnable ? vif1_regs.mask : 0u, vif1_regs.row, vif1_regs.col, addRow));
 +                    pos += totalBytes;
 +                    continue;
 +                }
@@ -8901,7 +9622,7 @@ index f5fbe70..6734bc3 100644
              closePadPort(ctx, rdram);
          });
 diff --git a/ps2xTest/src/ps2_audio_stream_tests.cpp b/ps2xTest/src/ps2_audio_stream_tests.cpp
-index b9fe8fa..38ab497 100644
+index b9fe8fa..e33eeac 100644
 --- a/ps2xTest/src/ps2_audio_stream_tests.cpp
 +++ b/ps2xTest/src/ps2_audio_stream_tests.cpp
 @@ -3,6 +3,8 @@
@@ -8913,7 +9634,7 @@ index b9fe8fa..38ab497 100644
  #include <vector>
  
  namespace
-@@ -90,6 +92,65 @@ void register_ps2_audio_stream_tests()
+@@ -90,6 +92,86 @@ void register_ps2_audio_stream_tests()
          });
      });
  
@@ -8962,6 +9683,27 @@ index b9fe8fa..38ab497 100644
 +            }
 +            return Result{ring.underruns(), maxStep, crossings / 3.0};
 +        };
++
++        tc.Run("a one second dip is taken from the queue instead of stretching the sound", [](TestCase &t)
++        {
++            Spu2FrameRing ring(12000u, 1920u, 9600u, 6000u);
++            Spu2TimeStretcher stretcher(ring);
++            const std::vector<int16_t> silence(480u * 2u, 1000);
++            std::vector<int16_t> out(480u * 2u);
++            for (int i = 0; i < 12; ++i)
++                ring.push(silence.data(), 480u);
++            size_t pushed = 0u;
++            for (int block = 0; block < 100; ++block)
++            {
++                // 94% of real time.
++                const size_t frames = 451u;
++                pushed += ring.push(silence.data(), frames);
++                stretcher.pull(out.data(), 480u);
++            }
++            const size_t taken = 12u * 480u + pushed - ring.available();
++            t.IsTrue(taken >= 48000u * 97u / 100u, "at most 3% of the output may be repeated audio");
++            t.Equals(ring.underruns(), uint64_t{0}, "the queue must cover the dip");
++        });
 +
 +        for (const double speed : {1.0, 0.95, 0.8, 0.6})
 +        {
@@ -9015,6 +9757,252 @@ index ff76aef..1853ba7 100644
 +        });
      });
  }
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 6c1bdf0..18fa8b3 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -3518,6 +3518,241 @@ void register_ps2_gs_tests()
+             t.IsTrue(serial == render(4u, true), "a GS thread must leave VRAM and the texture buffer as serially");
+         });
+ 
++        tc.Run("GIF packets decoded on their own thread leave the same memory, registers and frames", [](TestCase &t)
++        {
++            auto render = [](uint32_t initialSeed, bool async)
++            {
++                uint32_t seed = initialSeed;
++                auto next = [&seed]()
++                {
++                    seed = seed * 1664525u + 1013904223u;
++                    return seed >> 8u;
++                };
++                std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
++                GSRegisters regs{};
++                regs.pmode = 0x1ull;
++                regs.dispfb1 = 10ull << 9u;
++                regs.display1 = (639ull << 32u) | (447ull << 44u);
++                GS gs;
++                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++                auto backend = std::make_unique<GSCpuBackend>();
++                backend->SetRasterThreads(async ? 4u : 1u);
++                backend->SetAsync(async);
++                gs.setRasterBackend(std::move(backend));
++                gs.setAsyncPackets(async);
++
++                std::vector<uint8_t> out;
++                auto record = [&out](uint64_t value) { appendU64(out, value); };
++                auto send = [&gs](const std::vector<uint8_t> &packet)
++                { gs.processGIFPacket(packet.data(), static_cast<uint32_t>(packet.size())); };
++                auto registers = [&](const std::vector<std::pair<uint64_t, uint64_t>> &writes)
++                {
++                    std::vector<uint8_t> packet;
++                    appendU64(packet, makeGifTag(static_cast<uint16_t>(writes.size()), GIF_FMT_PACKED, 1u, true));
++                    appendU64(packet, 0x0Eull);
++                    for (const auto &[reg, value] : writes)
++                    {
++                        appendU64(packet, value);
++                        appendU64(packet, reg);
++                    }
++                    send(packet);
++                };
++                registers({{GS_REG_FRAME_1, 10ull << 16u}, {GS_REG_ZBUF_1, 150ull | (1ull << 24u)},
++                           {GS_REG_SCISSOR_1, (639ull << 16u) | (447ull << 48u)}, {GS_REG_TEST_1, (2ull << 17u) | (1ull << 16u)},
++                           {GS_REG_XYOFFSET_1, 0ull}, {GS_REG_ALPHA_1, 0x44ull}});
++                for (int i = 0; i < 700; ++i)
++                {
++                    const uint32_t action = next() % 40u;
++                    if (action == 0u)
++                    {
++                        record(gs.ReadVram(GS_PSM_CT32, 0u, 10u, next() % 640u, next() % 448u));
++                    }
++                    else if (action == 1u)
++                    {
++                        registers({{GS_REG_LABEL, 0xFFFFFFFF00000000ull | next()}, {GS_REG_FINISH, 0ull}});
++                        record(regs.siglblid);
++                        record(regs.csr.exchange(0u));
++                    }
++                    else if (action == 2u)
++                    {
++                        gs.writeRegister(GS_REG_ALPHA_1, next() % 2u != 0u ? 0x44ull : 0x48ull);
++                    }
++                    else if (action == 3u)
++                    {
++                        // Local to host: the transfer is set up by a packet and read by the guest.
++                        registers({{GS_REG_BITBLTBUF, 10ull << 16u}, {GS_REG_TRXPOS, next() % 256u},
++                                   {GS_REG_TRXREG, 16ull | (4ull << 32u)}, {GS_REG_TRXDIR, 1ull}});
++                        std::vector<uint8_t> pixels(256u);
++                        record(gs.consumeLocalToHostBytes(pixels.data(), 256u));
++                        out.insert(out.end(), pixels.begin(), pixels.end());
++                    }
++                    else if (action == 4u)
++                    {
++                        regs.vsyncTick.fetch_add(1u);
++                        regs.bgcolor = next();
++                    }
++                    else if (action < 9u)
++                    {
++                        registers({{GS_REG_TEST_1, (static_cast<uint64_t>(1u + next() % 3u) << 17u) | (1ull << 16u)}});
++                    }
++                    const uint32_t vertices = 3u + next() % 60u;
++                    std::vector<uint8_t> packet;
++                    appendU64(packet, makeGifTag(static_cast<uint16_t>(vertices), GIF_FMT_PACKED, 2u, true) | (1ull << 46u) |
++                                          ((GS_PRIM_TRISTRIP | (1ull << 3u) | (static_cast<uint64_t>(next() % 2u) << 6u)) << 47u));
++                    appendU64(packet, 0x51ull); // RGBAQ, XYZ2
++                    const uint32_t x = next() % 500u, y = next() % 380u;
++                    for (uint32_t v = 0u; v < vertices; ++v)
++                    {
++                        appendU64(packet, (next() & 0xFFu) | (static_cast<uint64_t>(next() & 0xFFu) << 32u));
++                        appendU64(packet, (next() & 0xFFu) | (static_cast<uint64_t>(next() & 0xFFu) << 32u));
++                        appendU64(packet, (x + next() % 100u) * 16u | (static_cast<uint64_t>((y + next() % 60u) * 16u) << 32u));
++                        appendU64(packet, next() & 0xFFFFFFu);
++                    }
++                    send(packet);
++                }
++                // The frame shown is the one finished at the last vblank, not what was drawn after it.
++                registers({{GS_REG_FINISH, 0ull}});
++                regs.vsyncTick.fetch_add(1u);
++                gs.WriteVram(GS_PSM_CT32, 0u, 10u, 639u, 447u, 0u);
++                (void)gs.ReadVram(GS_PSM_CT32, 0u, 10u, 0u, 0u);
++                for (uint32_t y = 0u; y < 448u; y += 7u)
++                    for (uint32_t x = 0u; x < 640u; x += 5u)
++                        record(gs.ReadVram(GS_PSM_CT32, 0u, 10u, x, y));
++                for (uint32_t y = 0u; y < 448u; y += 7u)
++                    for (uint32_t x = 0u; x < 640u; x += 5u)
++                        record(gs.ReadVram(GS_PSM_Z24, 150u * 32u, 10u, x, y));
++                gs.latchHostPresentationFrame();
++                std::vector<uint8_t> frame;
++                uint32_t width = 0u, height = 0u;
++                record(gs.copyLatchedHostPresentationFrame(frame, width, height));
++                record(width);
++                record(height);
++                out.insert(out.end(), frame.begin(), frame.end());
++                return out;
++            };
++            for (const uint32_t seed : {0x77u, 0x1357u, 0xABCDEFu, 0x31415926u})
++                t.IsTrue(render(seed, false) == render(seed, true), "a packet thread must be invisible to the guest");
++        });
++
++        tc.Run("GS palette loads and TEXFLUSH between batches draw the same in parallel as serially", [](TestCase &t)
++        {
++            // Two targets that are also sampled, palettes inside and outside them, texture rewrites with and
++            // without TEXFLUSH: whatever is left queued or in flight across these must not show.
++            auto render = [](uint32_t initialSeed, uint32_t threads, bool async)
++            {
++                std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
++                uint32_t seed = initialSeed;
++                auto next = [&seed]()
++                {
++                    seed = seed * 1664525u + 1013904223u;
++                    return seed >> 8u;
++                };
++                for (uint8_t &byte : vram)
++                    byte = static_cast<uint8_t>(next());
++                GSCpuBackend gs;
++                gs.Initialize(vram.data(), static_cast<uint32_t>(vram.size()));
++                gs.SetRasterThreads(threads);
++                gs.SetAsync(async);
++
++                // Block addresses: target 0 at 0 (640x448 CT32), target 1 at 6400 (256x256), textures from 9000.
++                const uint32_t textures[] = {9024u, 9280u, 10240u, 6400u, 0u};
++                const uint32_t palettes[] = {12000u, 12064u, 13000u, 6464u, 64u, 9056u};
++                GSPrimitiveBatch batch{};
++                auto changeState = [&]()
++                {
++                    GSDrawState &state = batch.state;
++                    auto &ctx = state.context;
++                    const bool offscreen = next() % 4u == 0u;
++                    ctx.frame.fbp = offscreen ? 200u : 0u;
++                    ctx.frame.fbw = offscreen ? 4u : 10u;
++                    ctx.frame.psm = GS_PSM_CT32;
++                    ctx.zbuf.zbp = 420u;
++                    ctx.zbuf.psm = GS_PSM_Z24;
++                    ctx.zbuf.zmask = next() % 2u != 0u;
++                    ctx.scissor = offscreen ? decltype(ctx.scissor){0u, 255u, 0u, 255u} : decltype(ctx.scissor){0u, 639u, 0u, 447u};
++                    ctx.test = 1ull << 17u;
++                    ctx.alpha = 0x80ull << 32u | 0x44u;
++                    const uint32_t pick = next() % 20u;
++                    ctx.tex0.tbp0 = textures[pick < 16u ? pick % 3u : pick < 19u ? 3u : 4u];
++                    const uint32_t kind = next() % 3u;
++                    ctx.tex0.psm = kind == 0u ? GS_PSM_CT32 : kind == 1u ? GS_PSM_T8 : GS_PSM_T4;
++                    ctx.tex0.tbw = 4u;
++                    ctx.tex0.tcc = 1u;
++                    ctx.tex0.tfx = 1u;
++                    ctx.tex0.cpsm = GS_PSM_CT32;
++                    state.textureWidth = 128u;
++                    state.textureHeight = 128u;
++                    state.prim.tme = next() % 8u != 0u;
++                    state.prim.abe = next() % 2u != 0u;
++                    state.prim.iip = true;
++                };
++                changeState();
++                for (int i = 0; i < 1500; ++i)
++                {
++                    const uint32_t action = next() % 32u;
++                    if (action < 5u)
++                    {
++                        GSTex0Reg tex{};
++                        tex.psm = next() % 4u == 0u ? GS_PSM_CT32 : next() % 2u != 0u ? GS_PSM_T8 : GS_PSM_T4;
++                        tex.cpsm = next() % 5u == 0u ? GS_PSM_CT16 : GS_PSM_CT32;
++                        tex.cbp = palettes[next() % 6u];
++                        tex.cld = static_cast<uint8_t>(next() % 8u);
++                        gs.LoadClut(tex, GSTexClutReg{});
++                    }
++                    else if (action < 8u)
++                    {
++                        gs.TextureFlush();
++                    }
++                    else if (action == 8u)
++                    {
++                        GSTransferCommand upload{};
++                        upload.bitbltbuf.dbp = next() % 2u != 0u ? textures[next() % 4u] : palettes[next() % 6u];
++                        upload.bitbltbuf.dbw = 4u;
++                        upload.bitbltbuf.dpsm = GS_PSM_CT32;
++                        upload.trxreg.rrw = 32u;
++                        upload.trxreg.rrh = 16u;
++                        upload.direction = 0u;
++                        gs.BeginTransfer(upload);
++                        std::vector<uint8_t> pixels(32u * 16u * 4u);
++                        for (uint8_t &byte : pixels)
++                            byte = static_cast<uint8_t>(next());
++                        gs.UploadImage(pixels.data(), static_cast<uint32_t>(pixels.size()));
++                    }
++                    else if (action < 14u)
++                    {
++                        changeState();
++                    }
++                    const bool sprite = next() % 3u == 0u;
++                    batch.state.prim.type = sprite ? GS_PRIM_SPRITE : GS_PRIM_TRIANGLE;
++                    batch.state.prim.fst = true;
++                    batch.vertexCount = sprite ? 2u : 3u;
++                    // Large primitives reach the worker threads, small ones the single-band path.
++                    const uint32_t size = next() % 6u == 0u ? 400u : 40u;
++                    const uint32_t x = next() % 500u, y = next() % 400u;
++                    for (GSVertex &vertex : batch.vertices)
++                    {
++                        vertex.x = static_cast<float>(x + next() % size);
++                        vertex.y = static_cast<float>(y + next() % size);
++                        vertex.z = static_cast<double>(next() % 0xFFFFFFu);
++                        vertex.r = vertex.g = vertex.b = static_cast<uint8_t>(next());
++                        vertex.a = static_cast<uint8_t>(next());
++                        vertex.u = static_cast<uint16_t>(next() % (128u * 16u));
++                        vertex.v = static_cast<uint16_t>(next() % (128u * 16u));
++                    }
++                    gs.Submit(batch);
++                }
++                std::vector<uint8_t> out;
++                gs.SnapshotVram(out);
++                return out;
++            };
++            for (const uint32_t seed : {0x11u, 0x2222u, 0x333333u, 0x4444444u, 0x5A5A5A5u, 0x6789ABCu})
++            {
++                const std::vector<uint8_t> serial = render(seed, 1u, false);
++                t.IsTrue(serial == render(seed, 4u, false), "worker threads must leave VRAM as serial drawing does");
++                t.IsTrue(serial == render(seed, 4u, true), "a GS thread must leave VRAM as serial drawing does");
++            }
++        });
++
+         tc.Run("GS small self-sampling RGB24 batches with palette loads between them draw the same as serially", [](TestCase &t)
+         {
+             // Runs too small for the workers are drawn as one band on the queueing thread, so a palette load
 diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
 index 2167956..d8bfbb6 100644
 --- a/ps2xTest/src/ps2_memory_tests.cpp
