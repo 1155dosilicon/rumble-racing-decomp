@@ -39,7 +39,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
 - **O que FALTA fazer (backlog):**
   1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
   2. **Desempenho 3D:** ~34 de 60 vsyncs/s na corrida. Próximo alvo: mover o processamento de pacotes GIF (hoje na thread EE) para a thread do GS. Outras pistas e corridas completas ainda não foram medidas.
-  3. **Áudio real (`AUDIO.IRX`):** ponte SIF EE↔IOP bidirecional (`SIF.cpp` + `iop_rpc.cpp`) para remover os 4 bypasses temporários em `rumble_overrides.cpp`.
+  3. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Áudio real (`AUDIO.IRX`):** ponte SIF EE↔IOP bidirecional (`SIF.cpp` + `iop_rpc.cpp`) para remover os 4 bypasses temporários em `rumble_overrides.cpp`.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + resolver `guestMalloc` (que falhou no boot para `sceMpegCbNodata` e `sceGsExecLoadImage`) e remover `stubSkipFmv`.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
   6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
