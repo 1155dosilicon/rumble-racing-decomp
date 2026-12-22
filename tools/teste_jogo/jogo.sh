@@ -16,6 +16,7 @@ RAIZ=$(cd "$AQUI/../.." && pwd)
 # Pasta separada: tem memory card proprio. DATA e MODULES sao juncoes para disc/:
 # nunca apague esta pasta com rm -rf; remova antes as juncoes com rmdir.
 JOGO=${RUMBLE_TESTE:-$(cygpath "$LOCALAPPDATA")/rumble-teste}
+BUILD=${RUMBLE_BUILD:-$RAIZ/recomp/build}
 PAD=$JOGO/pad.txt
 EXE=$JOGO/rumble_teste.exe
 
@@ -26,11 +27,11 @@ montar() {
     done
     for f in SLUS_201.74 SYSTEM.CNF GLBLDATA.PS2; do [ -e "$JOGO/disc/$f" ] || cp "$RAIZ/disc/$f" "$JOGO/disc/"; done
     local cmd cxx obj=$(cygpath -m "$JOGO/pad_teste.o")
-    cmd=$(ninja -C "$RAIZ/recomp/build" -t commands rumble_recomp | tail -1 | sed 's/^.*cd \. && //; s/ && cd \..*$//' | tr '\\' '/')
+    cmd=$(ninja -C "$BUILD" -t commands rumble_recomp | tail -1 | sed 's/^.*cd \. && //; s/ && cd \..*$//' | tr '\\' '/')
     cxx=${cmd%% *}
     "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" -c "$(cygpath -m "$AQUI/pad_teste.cpp")" -o "$obj"
     echo "${cmd#* }" | sed "s# -o rumble_recomp.exe# $obj -o $(cygpath -m "$EXE")#; s# -Wl,--out-implib,[^ ]*##" > "$JOGO/link.rsp"
-    (cd "$RAIZ/recomp/build" && "$cxx" "@$(cygpath -m "$JOGO/link.rsp")")
+    (cd "$BUILD" && "$cxx" "@$(cygpath -m "$JOGO/link.rsp")")
     ls -la "$EXE"
 }
 segurar() { echo "$1" > "$PAD"; }

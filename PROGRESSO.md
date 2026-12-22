@@ -38,8 +38,8 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
 - **O que FALTA fazer (backlog):**
   1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
-  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** 40–59 de 60 vsyncs/s na `True Grits`. Próximo alvo: mover o processamento de pacotes GIF (hoje na thread EE) para a thread do GS. Outras pistas e corridas completas ainda não foram medidas.
-  3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2 e a aprovação do usuário, de ouvido.
+  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** 54–60 de 60 vsyncs/s na `True Grits` (Correção #20). O gargalo agora é a thread do GS. Outras pistas e corridas completas ainda não foram medidas.
+  3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + remover `stubSkipFmv`.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
   6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
@@ -228,6 +228,12 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - **Abaixo de 60 vsyncs/s:** o SPU2 produz menos de 48000 amostras/s e havia 2 a 5 cortes de som por segundo. `Spu2TimeStretcher` alonga o som sem mudar o tom: zero cortes medidos entre 40 e 60 vsyncs/s.
   - **Verificado no jogo:** som no menu e na corrida, buzina visível no espectrograma, pausa, saída para o menu e segunda corrida. Ainda não foi ouvido por uma pessoa.
   - `tools/testes_runtime.sh` roda as suítes: IOP 5/5, `ps2x_tests` 545/550 (falhas conhecidas listadas em `docs/PROXIMO_SOM.md`).
+- **Correção #20 — Desempenho: thread EE deixa de ser o gargalo:**
+  - Motivo: o usuário notou o som desacelerando em partes da pista (abaixo de 60 vsyncs/s o som é alongado).
+  - `UNPACK` do VIF1 com caminhos especializados, inclusive com máscara (~16% → ~5% da thread EE), testado contra um modelo de referência.
+  - GS: o estado de desenho só é remontado quando um registrador muda, e a trava da fila é tomada uma vez por pacote, não por triângulo (até 2,7 milhões/s).
+  - Pacotes GIF e cadeias de DMA sem cópia ou alocação extra; arredondamento do VU1 só pelo MXCSR; registradores do IPU/GIF sem busca em hash a cada ponto de verificação; código do jogo em `-O2`.
+  - **Medido na `True Grits` (médias de 5 s):** pior caso de 40–45 para 54–56 vsyncs/s; a maior parte do tempo em 58–60. As cenas não são idênticas entre as medições. Sem cortes de áudio.
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).

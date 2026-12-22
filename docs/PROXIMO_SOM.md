@@ -7,8 +7,8 @@ decompilação antiga, que está pausada.
 
 ## Onde estamos
 - Corrida jogável, com som: música, menus, motor e buzina. O `AUDIO.IRX` real roda no emulador de IOP.
-- Conferido por gravação e espectrograma; falta o usuário ouvir e aprovar.
-- 40–59 vsyncs/s dirigindo na `True Grits` (velocidade real = 60).
+- O usuário ouviu: som ok, com desacelerações em partes da pista. São os trechos abaixo de 60 vsyncs/s, onde o som é alongado. A Correção #20 atacou isso; falta ele testar de novo.
+- 54–60 vsyncs/s nos testes na `True Grits` (velocidade real = 60). Antes da Correção #20: 40–59.
 - Sem reverb, sem vibração, vídeos `.FLM` pulados.
 
 ## Som: como funciona
@@ -30,9 +30,11 @@ Diagnóstico (variáveis de ambiente):
 - Vídeos `.FLM`: dependem do FFmpeg. Os chunks `VAGM` ainda não foram testados com o driver ativo.
 
 ## Desempenho
-- O VU1 já é recompilado. `vu1Busy` ~35–40% inclui a entrega dos pacotes GIF, feita na thread EE.
-- Próximo ganho: passar o processamento de pacotes GIF (`gs_frontend`) para a thread do GS, que fica ociosa boa parte do tempo.
-- Ainda não medido: o custo do emulador de IOP com o driver de som ativo, o do código EE recompilado (compilado com `-O1`, em `recomp/build/CMakeCache.txt`) e outras pistas.
+- Nos trechos pesados o gargalo passou da thread EE para a thread do GS: `QueuePrimitive`/`SubmitUnlocked` (preparo dos triângulos) e a espera dos rasterizadores em `LoadClutNow` (~480 trocas de CLUT por segundo forçam a fila a esvaziar).
+- O jogo lê a VRAM de volta ~1 vez por quadro, e a thread EE espera o GS nessa hora. Por isso, acelerar o GS também acelera o EE.
+- Próximos alvos: não esvaziar a fila a cada `LoadClut` e reduzir o custo de `QueuePrimitive`. Mover os pacotes GIF para outra thread deixou de ser prioridade.
+- Ainda não medido: outras pistas, 2 jogadores e uma corrida completa.
+- `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
@@ -41,8 +43,9 @@ Usa `%LOCALAPPDATA%\rumble-teste`, com memory card próprio. **Não apagar essa 
 
 Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e depois
 `cmake --build recomp/build --target rumble_recomp -j 8`.
+`recomp/build` usa `CMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG` (antes `-O1`); ao recriar a pasta, passar essa opção.
 
-`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 545 de 550.
+`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 546 de 551.
 As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
