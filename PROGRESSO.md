@@ -259,6 +259,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Corridas depois da mudança (45 s): `True Grits` média 59,8 e pior 55,9; `Flip Out` média 60,0 e pior 59,8.
   - Aviso `[SIF] LOST` no log quando um comando de som é descartado; nenhum apareceu.
   - Pastas de teste agora ficam em `build/`, dentro do projeto. O controle de teste não abre mais `pad.txt` a cada leitura (deixava o jogo a 2 vsyncs/s durante a espera da `INTRO`).
+- **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/PROXIMO_SOM.md`, "Pistas".
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).

@@ -1,4 +1,4 @@
-# Estado: som e vídeos concluídos; próxima tarefa, liberar as pistas
+# Estado: som, vídeos e liberação das pistas concluídos
 
 Atualizado em 22/12/2026, no branch `recomp-estatica` (nada enviado ao GitHub).
 Histórico completo das correções em `PROGRESSO.md`. O caminho ativo é a recompilação
@@ -17,7 +17,18 @@ decompilação antiga, que está pausada.
 0. Se o usuário relatar outro travamento, ler `recomp/build/travamento.txt`, `travamento_ram.bin` (jogo) e `travamento_iop.bin` (som) antes de qualquer teste: a próxima execução pode sobrescrevê-los.
 1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois da Correção #21. Os prints dele ficam em `uma pasta local`.
 2. Se ainda houver quedas: `medir.sh ritmo` e `medir.sh lento` (abaixo) na pista citada e atacar as funções quentes (ver "Desempenho").
-3. Próxima tarefa combinada: liberar as pistas. Achar onde o jogo guarda o que está liberado (memória e save), guardar uma cópia do save atual e preparar um com todas abertas; depois, uma corrida curta em cada pista. Uma pista já conhecida: `0x19B7D0` (Showcase) mostra 2 ou 3 vídeos conforme o byte `0x228723`, provável liberação do `PAYOFF`.
+3. As 15 pistas foram liberadas no save do usuário em 22/12 (ver "Pistas"). Falta combinar a próxima tarefa: bugs gráficos, travamento da `Flip Out` ou desempenho.
+
+## Pistas
+- Liberação em memória: um byte por pista em `0x2287AE + local*2 + pista`; no save, 16 bytes a partir de `0x86`. Locais: DA, MA, MP, BB, BL, SE, JT e DA de novo (`DA3`, `DA4`). A `DA4` não existe no disco e ficou fechada.
+- Ainda no save: carros em `0x1A` (36 × 3 bytes), copas em `0x96 + 14*i` (13), `PAYOFF` em `0x18`, última pista escolhida em `0x17D`, somas de verificação em `0x2540` (`0x18BB10` grava, `0x18C360` confere).
+- O jogo tem senhas (`0x1A5010`): uma abre tudo (`0x186FC0`), outras abrem até certa copa (`0x1870C0`) ou um carro.
+- `tools/teste_jogo/liberar_pistas.py` abre só as pistas. Cópia do save anterior: `disc/saves_guardados/mc0_original_2026-12-22`.
+- **Medido com `medir.sh pistas`** (22/12, 2 trechos de 16 s no começo de cada pista, todas na mesma sessão): nenhuma travou nem perdeu comando de som, e nada de errado nas 2 fotos de cada uma. Médias de 58,6 a 60,0 vsyncs/s.
+  - Única queda prolongada: `Touch and Go`, nós 29 a 43 da pista, 5 s abaixo de 58 (pior 52,9).
+  - Quedas de 1 s até 53 no início do trecho aparecem em várias pistas e coincidem com o piloto procurando a memória do jogo; provavelmente são do teste.
+  - A memória do jogo foi de 214 MB na 1ª pista a 272 MB na 15ª, com pico de 275. Não investigado.
+- Ainda não testado: pistas inteiras, campeonatos e 2 jogadores.
 
 ## Travamento
 - **Vigia:** se nenhum pacote GIF chega por 4 s, `StallRecorder` (`ps2_runtime.cpp`) grava os três arquivos ao lado do executável e imprime `[stall]`. Uma pausa longa legítima sem desenho também o dispara.
@@ -70,7 +81,7 @@ Diagnóstico (variáveis de ambiente):
   - `Flip Out`, corrida inteira com 139 nitros forçados: pior 57,6, média 60,0, sem travar.
   - `True Grits`, 60 s comuns: pior 51,9, 8 segundos abaixo de 58, média 59,4.
   - `Flip Out` com um power-up por segundo (exagero proposital): pior 26,6, média 55,6. Falta descobrir qual power-up pesa.
-- Ainda não medido: outras pistas e 2 jogadores.
+- Outras pistas: ver "Pistas". Ainda não medido: 2 jogadores.
 - `PS2X_PERF_INTERVAL=1` mede a cada segundo: médias de 5 s escondem as quedas que se ouvem.
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
