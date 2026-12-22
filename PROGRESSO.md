@@ -259,6 +259,12 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Corridas depois da mudança (45 s): `True Grits` média 59,8 e pior 55,9; `Flip Out` média 60,0 e pior 59,8.
   - Aviso `[SIF] LOST` no log quando um comando de som é descartado; nenhum apareceu.
   - Pastas de teste agora ficam em `build/`, dentro do projeto. O controle de teste não abre mais `pad.txt` a cada leitura (deixava o jogo a 2 vsyncs/s durante a espera da `INTRO`).
+- **Correção #25 — Memória entre pistas e espera da leitura do sol (`gs_cpu_backend.cpp`, `gs_frontend.cpp`, `Stubs/GS.cpp`):**
+  - **Memória:** a reserva de pacotes de comando do GS crescia sem limite; agora guarda no máximo 256. Nas 15 pistas: de 214 → 272 MB para 195 → ~220 MB, estável da 6ª em diante.
+  - **`Touch and Go`:** a leitura de profundidade do brilho do sol (`0x1BCF10`) parava a EE até o GS terminar o quadro. A espera passou para onde o jogo usa o resultado (`0x1BD2E0`), com os mesmos dados. `sceGsSwapDBuffDc` também não esvazia mais a fila. Pior segundo de 50,9–54,9 para 55,7–57,9.
+  - **Power-ups:** as quedas vêm de efeitos transparentes sobrepostos, não de um tipo só. Texturas decodificadas antes do desenho e AVX: 12% e 20% menos tempo nas gravações dos piores momentos, com imagem idêntica.
+  - Testes: `ps2x_tests` 553/558 (as mesmas 5 falhas). O teste novo do cache de texturas falha quando a conferência da VRAM ou a da paleta é retirada; o da thread de pacotes agora cobre as leituras adiadas.
+  - Ferramentas: `medir.sh lento` com o piloto novo e as esperas de cada thread; `memoria.py`; gravação e replay do GS.
 - **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/PROXIMO_SOM.md`, "Pistas".
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**

@@ -25,9 +25,10 @@ decompilação antiga, que está pausada.
 - O jogo tem senhas (`0x1A5010`): uma abre tudo (`0x186FC0`), outras abrem até certa copa (`0x1870C0`) ou um carro.
 - `tools/teste_jogo/liberar_pistas.py` abre só as pistas. Cópia do save anterior: `disc/saves_guardados/mc0_original_2026-12-22`.
 - **Medido com `medir.sh pistas`** (22/12, 2 trechos de 16 s no começo de cada pista, todas na mesma sessão): nenhuma travou nem perdeu comando de som, e nada de errado nas 2 fotos de cada uma. Médias de 58,6 a 60,0 vsyncs/s.
-  - Única queda prolongada: `Touch and Go`, nós 29 a 43 da pista, 5 s abaixo de 58 (pior 52,9).
+  - Única queda prolongada: `Touch and Go`, nós 29 a 43 (terminal do aeroporto), 5 s abaixo de 58 (pior 52,9). Explicada e reduzida na Correção #25; ver "Desempenho".
   - Quedas de 1 s até 53 no início do trecho aparecem em várias pistas e coincidem com o piloto procurando a memória do jogo; provavelmente são do teste.
-  - A memória do jogo foi de 214 MB na 1ª pista a 272 MB na 15ª, com pico de 275. Não investigado.
+  - A memória ia de 214 MB na 1ª pista a 272 MB na 15ª (pico 275), e crescia até repetindo a mesma pista (201,7 → 242,8 em 7 corridas). Corrigido na #25: agora vai de 195 a cerca de 220 MB e, da 6ª pista em diante, oscila entre 210 e 224 (pico 231).
+  - Na repetição depois da #25, com o Chrome do usuário gastando 1 núcleo, nenhuma pista travou nem perdeu som, mas os vsyncs/s dessa rodada não servem de referência. Nas pistas 11 a 14 a janela estava minimizada: sem fotos e quase sem números.
 - Ainda não testado: pistas inteiras, campeonatos e 2 jogadores.
 
 ## Travamento
@@ -36,7 +37,7 @@ decompilação antiga, que está pausada.
 - **Por que esse laço é eterno:** antes de responder, o driver (`0x9054`) lê uma só vez se a resposta anterior foi confirmada (`0x12810`). Se não foi, nunca relê. Isso exige duas respostas seguidas, por um despertar a mais da thread; acontece uma vez a cada início do jogo, com folga de só 331 ciclos.
 - **Descartado:** corte de rotinas do driver por limite de instruções (máximo de 1.224 em 100.000); pedidos de fluxo saindo de interrupções; atraso variável de até 2.000 ciclos durante a corrida.
 - **Corrigido no caminho (Correção #22):** interrupções do IOP entravam umas dentro das outras.
-- **Corrigido no caminho (Correção #23):** o agendador do EE ignorava `di`/`ei` e trocava de thread no meio de um tratador. A confirmação de som (`0x1ABD80`) chama o `free` do jogo (`0x121230`), que usa a mesma tabela do `malloc` (`0x120E60`), protegida por `di`. **Não está provado que seja a causa:** em ~5 min de `Flip Out` e 45 s de `True Grits`, `held_irqs` (linha `[perf]`) ficou em 0, ou seja, a situação não ocorreu.
+- **Corrigido no caminho (Correção #23):** o agendador do EE ignorava `di`/`ei` e trocava de thread no meio de um tratador. A confirmação de som (`0x1ABD80`) chama o `free` do jogo (`0x121230`), que usa a mesma tabela do `malloc` (`0x120E60`), protegida por `di`. **Não está provado que seja a causa:** em ~5 min de `Flip Out` e 45 s de `True Grits`, `held_irqs` (linha `[perf]`) ficou em 0. Depois apareceu `held_irqs=22` em um log de teste, então a situação ocorre de fato, embora raramente.
 - **O laço de `0x90A0` só é alcançável no início:** o despertar extra vem de um comando que chega antes do primeiro `SleepThread` do driver. Em corrida o protocolo é um a um (cada lado só envia depois da confirmação), então esse laço não explica um travamento no meio da pista.
 - **Revisado sem achar defeito:** ordem das travas da `GIFThread` e da `GSThread`.
 - **Comando de som perdido:** `dispatchSifCommand` agora avisa no log (`[SIF] LOST`) quando descarta um; um só bastaria para parar o som e o jogo. Nenhum aviso apareceu nos testes dos vídeos.
@@ -75,21 +76,30 @@ Diagnóstico (variáveis de ambiente):
 
 ## Desempenho
 - Threads: EE (jogo, VU1, IOP) → `GIFThread` (decodifica pacotes, `GS::setAsyncPackets`) → `GSThread` (prepara os lotes) → desenhistas.
-- Pacotes que mexem em `SIGNAL`/`FINISH`/`LABEL`/`DISPFB` e qualquer outra chamada ao `GS` esperam a fila de pacotes esvaziar. A captura do quadro no vblank vai como marcador na fila. `PS2X_GIF_ASYNC=0` desliga a thread.
-- Nos trechos pesados, EE e GS ficam perto de 90%. Próximos alvos: `QueuePrimitive`/`SubmitUnlocked` no GS; VU1 e IOP no EE.
+- Pacotes que mexem em `SIGNAL`/`FINISH`/`LABEL`/`DISPFB` e a maioria das outras chamadas ao `GS` esperam a fila de pacotes esvaziar. A captura do quadro no vblank, as leituras de `queueLocalToHostRead` e os registradores de `writeRegisters` vão na fila, em ordem. `PS2X_GIF_ASYNC=0` desliga a thread.
+- **`Touch and Go`, nós 29 a 43:** no fim de cada quadro `0x1BCF10` lê a profundidade em volta do sol (8×5 pixels, uma vez por jogador, 2 por quadro mesmo com um só), para apagar o brilho da lente. A EE parava até o GS terminar tudo. O resultado só é usado por `0x1BD2E0`, no quadro seguinte; agora a espera acontece lá (`rumble_overrides.cpp`, `deferred_store_image.h`), com os mesmos dados. O que resta ali é trabalho real da EE (95%): VU1, `UNPACK`, IOP.
+  - 4 pares alternados, com o Chrome gastando 1 núcleo: pior segundo de 45,7–46,9 para 49,9–50,9; segundos abaixo de 58 de 8–10 para 4–5. Sem carga externa: pior de 50,9–54,9 para 55,7–57,9.
+- **Power-ups:** nenhum sozinho derruba a corrida. Isolados por 13 s cada na `Flip Out` (`--blocos 13 --ritmo 1`), o pior segundo foi 48,8 no tipo 3 (no meio do pelotão), 56,9 no 2, ~57,7 nos 0 e 1, e 59,7 ou mais nos outros. As quedas maiores vêm de vários efeitos sobrepostos perto dos rivais: triângulos transparentes grandes, com poucas texturas T4 pequenas (~200 Mpixels/s). Não é `TEXFLUSH` nem leitura do GS.
+  - Texturas muito usadas em um lote agora são decodificadas antes (`DecodePendingTextures`) e os desenhistas usam AVX quando existe. Nas gravações desses momentos: 14,8 → 13,1 e 17,1 → 13,8 ms por vblank (o limite é 16,7), com imagem idêntica bit a bit. Ainda há quedas nesse exagero.
+  - O pior segundo de `--poderes` varia muito entre corridas iguais (21 a 51); para comparar versões, usar uma gravação com `gs_replay`.
+- Próximos alvos: preenchimento transparente no GS (os 4 núcleos já saturam); VU1, `UNPACK` e IOP na EE.
 - Medido com `piloto.py` (vsyncs/s por segundo, 60 = velocidade real):
   - `Flip Out`, corrida inteira com 139 nitros forçados: pior 57,6, média 60,0, sem travar.
   - `True Grits`, 60 s comuns: pior 51,9, 8 segundos abaixo de 58, média 59,4.
-  - `Flip Out` com um power-up por segundo (exagero proposital): pior 26,6, média 55,6. Falta descobrir qual power-up pesa.
+  - `Flip Out` com um power-up por segundo (exagero proposital): pior 26,6, média 55,6 (antes da #25).
 - Outras pistas: ver "Pistas". Ainda não medido: 2 jogadores.
 - `PS2X_PERF_INTERVAL=1` mede a cada segundo: médias de 5 s escondem as quedas que se ouvem.
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
 ## Como medir
 - `tools/teste_jogo/medir.sh ritmo [PISTA] [SEGUNDOS] [opções]`: `piloto.py` corre seguindo a linha da IA e mostra os segundos ruins com a posição. Opções: `--nitro` (prêmio de manobra pelo caminho real), `--poderes`, `--manobras`, `--ritmo S`.
-- `tools/teste_jogo/medir.sh lento [PISTA]`: funções quentes só nos segundos abaixo de 58,5.
+- `tools/teste_jogo/medir.sh lento [PISTA] [SEGUNDOS] [opções]`: a mesma corrida com o piloto, e as funções quentes só nos segundos abaixo de 58,5 (`VPS=` muda o limite). No fim, lista as esperas de cada thread com quem as pediu.
+- `tools/teste_jogo/medir.sh pistas [N...]`: corrida curta e memória em cada pista; repetir o número repete a pista. `HEAP=1` grava no log quais tamanhos de bloco cresceram (`[heap+]`).
+- `tools/teste_jogo/memoria.py`: memória privada, residente e pico do jogo aberto (`--cada S`, `--regioes`).
+- `piloto.py --blocos S`: um tipo de power-up por vez. `--gravar V`: grava os comandos do GS (`gs_N.gsr`) quando a velocidade cai abaixo de V; a própria gravação causa ~1 s de queda.
+- `build/rumble-teste/gs_replay.exe ARQ.gsr [PASSADAS] [THREADS]`: redesenha a gravação sem o jogo; mostra ms por vblank e um hash da VRAM. O hash não pode mudar em uma otimização. Ficou guardada `gravacoes/poderes_2.gsr` (137 MB): hash `48c22b78ab1274b8`, mediana de 13,8 ms.
+- **Fechar outros programas antes de medir.** Um vídeo no Chrome tira 1 núcleo de 4 e sozinho derruba várias pistas para 45–55. Se não der, alternar a versão antiga e a nova.
 - O piloto pode ficar preso numa parede sem se reposicionar (visto na `Flip Out`, 3ª volta: `reposicionou 0x`, 000 MPH). Conferir a foto final antes de usar a média.
-- `medir.sh lento` ainda usa o piloto antigo, que só acelera e vira de um lado para o outro.
 - `--nitro` e `--poderes` escrevem na memória do jogo de teste; servem para forçar situações, não para medir uma corrida comum.
 
 ## Como testar
@@ -101,7 +111,7 @@ Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e
 `cmake --build recomp/build --target rumble_recomp -j 8`.
 `recomp/build` usa `CMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG` (antes `-O1`); ao recriar a pasta, passar essa opção.
 
-`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 552 de 557. O `ctest` do cache do GS dá 43 de 45 (`alias_lanes` e `physical_tag_aliases` já falhavam antes da Correção #21).
+`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 553 de 558. O `ctest` do cache do GS dá 43 de 45 (`alias_lanes` e `physical_tag_aliases` já falhavam antes da Correção #21).
 As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:

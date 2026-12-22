@@ -34,6 +34,8 @@ montar() {
     "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xIOP/include")" -c "$(cygpath -m "$AQUI/pad_teste.cpp")" -o "$obj"
     echo "${cmd#* }" | sed "s# -o rumble_recomp.exe# $obj -o $(cygpath -m "$EXE")#; s# -Wl,--out-implib,[^ ]*##" > "$JOGO/link.rsp"
     (cd "$BUILD" && "$cxx" "@$(cygpath -m "$JOGO/link.rsp")")
+    "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" "$(cygpath -m "$AQUI/gs_replay.cpp")" \
+        "$(cygpath -m "$RAIZ/PS2Recomp/build/ps2xRuntime/libps2_runtime.a")" -o "$(cygpath -m "$JOGO/gs_replay.exe")"
     cp -u "$BUILD"/*.dll "$JOGO/" 2> /dev/null || true # FFmpeg
     ls -la "$EXE"
 }

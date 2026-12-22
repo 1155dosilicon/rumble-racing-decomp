@@ -4,6 +4,9 @@ Os comandos vao pelo pad.txt, como os de um jogador. So mexe na memoria do rumbl
 --nitro premia o jogador como se tivesse acertado uma manobra (pontos variados, um premio a cada S segundos).
 --manobras segura R2 e gira o carro enquanto ele esta no ar, o que rende nitro ao pousar.
 --poderes da ao jogador os power-ups listados (padrao: os tipos 0 a 11), um a cada 3 s, e aperta o botao de usar.
+--gravar V grava os comandos do GS (gs_N.gsr) quando os vsyncs/s ficam abaixo de V, e de novo a cada piora de 15%.
+--blocos S da um tipo so durante S segundos antes de passar ao seguinte, mostra os vsyncs/s de cada tipo e
+fotografa a primeira queda abaixo de 50 de cada um (poder_N.png). Usar com --ritmo 1.
 Sai com 0 no fim do tempo, 3 se o jogo parar de desenhar (ver travamento.txt) e 4 se ele fechar."""
 import ctypes as C,subprocess,struct
 from ctypes import wintypes as W
@@ -61,6 +64,8 @@ def main():
     dar=[]; ndar=0; ultdar=0.; usos={}; antes=None
     if '--poderes' in sys.argv:
         q=sys.argv[sys.argv.index('--poderes')+1:]; dar=[int(x) for x in q[0].split(',')] if q and q[0][0].isdigit() else list(range(12))
+    bloco=float(sys.argv[sys.argv.index('--blocos')+1]) if '--blocos' in sys.argv else 0; porbloco={}; fotos=set()
+    gravar=float(sys.argv[sys.argv.index('--gravar')+1]) if '--gravar' in sys.argv else 0; gravou=0.; ngrav=0
     t0=time.time(); hist=[]; preso=t0; ult=pose()[0]; tult=t0; atual=None; seg=[]; ini=os.path.getsize(log); buf=b''; tlog=t0; dist=0.; resg=0; ate=0; mask=0x4000
     while time.time()-t0<dur:
         t=time.time(); p,f=pose()
@@ -86,7 +91,7 @@ def main():
         if antes is not None and antes>=0 and slot[0]!=antes: usos[antes]=usos.get(antes,0)+1
         antes=slot[0]
         if dar and slot[0]<0 and t-ultdar>RITMO:
-            tipo=dar[ndar%len(dar)]; ndar+=1; ultdar=t; antes=tipo
+            tipo=dar[int((t-t0)/bloco)%len(dar)] if bloco else dar[ndar%len(dar)]; ndar+=1; ultdar=t; antes=tipo
             r.write(car+0x124,r.read(GP-0x5F0C+12*tipo,4)); r.write(car+0x12C,b'\0'*4); r.write(car+0x134,bytes([tipo]))
         if nitro and t-ultn>RITMO:
             ultn=t; pts=PONTOS[nnitro%len(PONTOS)]; nnitro+=1
@@ -98,8 +103,7 @@ def main():
             escreve(0x4200 if girando else 0x4000,*(g if girando else (128,128)))
         else:
             if noar and '--fotos' in sys.argv:
-                import subprocess
-                subprocess.Popen(['pwsh','-NoProfile','-File',os.path.join(os.path.dirname(os.path.abspath(__file__)),'foto.ps1'),os.path.join(pasta,f'pouso{saltos}.png')],stdout=subprocess.DEVNULL)
+                foto(os.path.join(pasta,f'pouso{saltos}.png'))
                 print('pouso',saltos,'no ar',round(t-noar,2),'giro',GIROS[saltos%len(GIROS)],flush=True)
             noar=0
             c=(t-t0)%min(3.0,RITMO)
@@ -110,12 +114,19 @@ def main():
             tlog=t
             with open(log,'rb') as fh: fh.seek(ini); d=fh.read()
             ini+=len(d); buf+=d
-            for m in re.finditer(rb'guest_vps=([0-9.]+)',buf[:buf.rfind(b'\n')+1]): seg.append((float(m[1]),round(dist),atual))
+            for m in re.finditer(rb'guest_vps=([0-9.]+)',buf[:buf.rfind(b'\n')+1]): 
+                seg.append((float(m[1]),round(dist),atual))
+                if float(m[1])<gravar and t-gravou>4 and ngrav<4: ngrav+=1; gravou=t; gravar=float(m[1])*0.85; escreve(0x24000,x); time.sleep(0.03); print('gravou o GS em',round(t-t0),'s,',float(m[1]),'vps',flush=True)
+                if bloco:
+                    n=dar[int((t-t0)/bloco)%len(dar)]; porbloco.setdefault(n,[]).append(float(m[1]))
+                    if float(m[1])<50 and n not in fotos: fotos.add(n); foto(os.path.join(pasta,f'poder_{n}.png'))
             if b'[stall]' in buf: print('TRAVOU em',round(t-t0),'s, no',atual,'ultimo power-up dado',dar[(ndar-1)%len(dar)] if dar else None,'espacos',slot,'usos',usos,'premios',nnitro); fim(seg,dist,resg); return 3
             buf=buf[buf.rfind(b'\n')+1:]
             if len(r.read(car,4))<4: print('o jogo fechou'); fim(seg,dist,resg); return 4
         time.sleep(0.02)
+    for n,v in sorted(porbloco.items()): print(f'  power-up {n:2}: pior {min(v):.1f} media {sum(v)/len(v):.1f}  ',*(round(x) for x in v))
     escreve(0,128); print('premios de nitro',nnitro,'manobras',saltos,'altura maxima',round(maxalto,1)); print('power-ups usados ou vencidos por tipo',dict(sorted(usos.items()))); fim(seg,dist,resg); return 0
+def foto(arq): subprocess.Popen(['pwsh','-NoProfile','-File',os.path.join(os.path.dirname(os.path.abspath(__file__)),'foto.ps1'),arq],stdout=subprocess.DEVNULL)
 def fim(seg,dist,resg):
     print(f'andou {dist:.0f}, reposicionou {resg}x'); v=sorted(s[0] for s in seg)
     if v: print(f'{len(v)} s: pior {v[0]}, abaixo de 58: {sum(x<58 for x in v)}, abaixo de 55: {sum(x<55 for x in v)}, media {sum(v)/len(v):.1f}')
