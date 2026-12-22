@@ -8,13 +8,28 @@ decompilação antiga, que está pausada.
 ## Onde estamos
 - Corrida jogável, com som: música, menus, motor e buzina. O `AUDIO.IRX` real roda no emulador de IOP.
 - O usuário jogou 8 min na `True Grits` e na `Flip Out` depois da Correção #20 e ainda notou desacelerações no som em partes das pistas. A Correção #21 atacou isso; falta ele testar de novo.
-- Medido a cada segundo, em ~65 s de cada pista (60 = velocidade real): pior segundo 57,7 na `True Grits` (antes 52) e 56,7 na largada da `Flip Out`; o resto em 59–60.
+- **Travamento em aberto (22/12, `Flip Out`):** o jogo congelou logo depois de um nitro de manobra, com o som preso tocando. Ainda não foi reproduzido nem explicado; ver "Travamento".
+- Os números antigos (57,7 e 56,7) vieram de um carro quase parado na parede e **não valem como corrida real**. Números com o piloto novo em "Desempenho".
 - Sem reverb, sem vibração, vídeos `.FLM` pulados.
 
 ## Ao retomar
+0. Se o usuário relatar outro travamento, ler `recomp/build/travamento.txt`, `travamento_ram.bin` (jogo) e `travamento_iop.bin` (som) antes de qualquer teste: a próxima execução pode sobrescrevê-los.
 1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois da Correção #21. Os prints dele ficam em `uma pasta local`.
 2. Se ainda houver quedas: `medir.sh ritmo` e `medir.sh lento` (abaixo) na pista citada e atacar as funções quentes (ver "Desempenho").
 3. Se estiver bom, escolher com ele: reverb, vídeos `.FLM` ou as pendências menores.
+
+## Travamento
+- **Vigia:** se nenhum pacote GIF chega por 4 s, `StallRecorder` (`ps2_runtime.cpp`) grava os três arquivos ao lado do executável e imprime `[stall]`. Uma pausa longa legítima sem desenho também o dispara.
+- **O que se sabe:** com um atraso artificial de 60.000 ciclos do IOP na entrega dos comandos de som, o jogo trava no carregamento, em `0x1AB880`, com o driver em laço eterno em `0x90A0` do `AUDIO.IRX`. Não está provado que o travamento do usuário seja esse.
+- **Por que esse laço é eterno:** antes de responder, o driver (`0x9054`) lê uma só vez se a resposta anterior foi confirmada (`0x12810`). Se não foi, nunca relê. Isso exige duas respostas seguidas, por um despertar a mais da thread; acontece uma vez a cada início do jogo, com folga de só 331 ciclos.
+- **Descartado:** corte de rotinas do driver por limite de instruções (máximo de 1.224 em 100.000); pedidos de fluxo saindo de interrupções; atraso variável de até 2.000 ciclos durante a corrida.
+- **Corrigido no caminho (Correção #22):** interrupções do IOP entravam umas dentro das outras.
+- Jogo: `0x1AB860` espera a resposta (`gp+0x1AEC`), `0x1ABA00` envia o lote (espera `gp+0x1FE8`), `0x1ABD80` recebe. Filas de 8 posições em `gp+0x3110` (jogo) e `0x169B0` (driver).
+
+## Jogo: endereços úteis (`gp` = `0x1F16F0`)
+- Carro do jogador em `[gp+0xBB0]`: `+0x30` direção, `+0x40` posição, `+0x134/5` power-ups guardados, `+0xEC` dados físicos, `+0x158` estado do piloto.
+- Nitro de manobra: `0x175F20(carro, pontos)`. Dados físicos: `+0xA28` pontos e `+0xA3C` contagem até o prêmio.
+- Linha de corrida da IA: `[gp+0x1050]`, nós de 0x20 bytes.
 
 ## Som: como funciona
 - Jogo e driver trocam SREGs (`0x1E`/`0x1F`: endereço e tamanho do buffer) e depois comandos SIF `0` de 64 bytes, com confirmação (`+0x1C`: 2 = dados, 3 = confirmação; `+0x1D`: tipo; `+0x1E`: posição na fila).
@@ -38,14 +53,19 @@ Diagnóstico (variáveis de ambiente):
 - Threads: EE (jogo, VU1, IOP) → `GIFThread` (decodifica pacotes, `GS::setAsyncPackets`) → `GSThread` (prepara os lotes) → desenhistas.
 - Pacotes que mexem em `SIGNAL`/`FINISH`/`LABEL`/`DISPFB` e qualquer outra chamada ao `GS` esperam a fila de pacotes esvaziar. A captura do quadro no vblank vai como marcador na fila. `PS2X_GIF_ASYNC=0` desliga a thread.
 - Nos trechos pesados, EE e GS ficam perto de 90%. Próximos alvos: `QueuePrimitive`/`SubmitUnlocked` no GS; VU1 e IOP no EE.
-- Ainda não medido: outras pistas, 2 jogadores e uma corrida completa com muitos power-ups.
+- Medido com `piloto.py` (vsyncs/s por segundo, 60 = velocidade real):
+  - `Flip Out`, corrida inteira com 139 nitros forçados: pior 57,6, média 60,0, sem travar.
+  - `True Grits`, 60 s comuns: pior 51,9, 8 segundos abaixo de 58, média 59,4.
+  - `Flip Out` com um power-up por segundo (exagero proposital): pior 26,6, média 55,6. Falta descobrir qual power-up pesa.
+- Ainda não medido: outras pistas e 2 jogadores.
 - `PS2X_PERF_INTERVAL=1` mede a cada segundo: médias de 5 s escondem as quedas que se ouvem.
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
 ## Como medir
-- `tools/teste_jogo/medir.sh ritmo [PISTA] [TRECHOS]`: vsyncs/s de cada segundo, memória e foto (9 trechos = ~65 s).
+- `tools/teste_jogo/medir.sh ritmo [PISTA] [SEGUNDOS] [opções]`: `piloto.py` corre seguindo a linha da IA e mostra os segundos ruins com a posição. Opções: `--nitro` (prêmio de manobra pelo caminho real), `--poderes`, `--manobras`, `--ritmo S`.
 - `tools/teste_jogo/medir.sh lento [PISTA]`: funções quentes só nos segundos abaixo de 58,5.
-- O piloto automático só acelera e vira de um lado para o outro; não cobre a pista toda, e o resultado varia um pouco entre corridas.
+- `medir.sh lento` ainda usa o piloto antigo, que só acelera e vira de um lado para o outro.
+- `--nitro` e `--poderes` escrevem na memória do jogo de teste; servem para forçar situações, não para medir uma corrida comum.
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
@@ -66,5 +86,5 @@ Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
 ## Pendências menores
 - Pontos brancos no vidro do carro.
 - Carros sobrepostos na largada (`Tiberius`): não reavaliado depois da correção da física.
-- `L1`/`L2` (power-ups) e `R2` (manobras) não testados.
+- Uma foto durante um nitro saiu escura e com imagem dupla (`Flip Out`, volta 3); não se sabe se é o efeito do jogo.
 - Vibração: `scePadSetActDirect` só responde sucesso.

@@ -38,7 +38,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
 - **O que FALTA fazer (backlog):**
   1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
-  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** 57–60 de 60 vsyncs/s na `True Grits` e na `Flip Out` (Correção #21). Outras pistas e corridas completas ainda não foram medidas.
+  2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** medido agora em corrida real com `piloto.py` (ver o documento). Há um travamento em aberto (Correção #22).
   3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + remover `stubSkipFmv`.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
@@ -241,6 +241,11 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Som: quedas de ~1 s são absorvidas pela reserva de áudio, com reposição de 2%.
   - Testes novos: paralelo = serial com paletas/`TEXFLUSH` ao acaso; thread de pacotes invisível para o jogo (VRAM, registradores e quadro exibido); queda de 1 s sem esticar o som.
   - **Medido por segundo:** pior caso de 52 para 57,7 na `True Grits`; `Flip Out` em 60, exceto a largada (56,7).
+- **Correção #22 — Interrupções do processador de som, vigia de travamento e piloto de teste:**
+  - Motivo: o usuário teve um travamento na `Flip Out` logo após um nitro de manobra, com o som preso. **Causa ainda não encontrada**; não foi reproduzido em corrida.
+  - Interrupções do IOP (DMA, CDVD, SIF, timer, vblank) não entram mais umas dentro das outras, nem em trechos com `CpuSuspendIntr`. Antes isso ocorria raramente; foi visto em uma corrida com nitro. Teste novo em `iop_emulator_tests.cpp`.
+  - Vigia: se o jogo para de desenhar por 4 s, grava `travamento.txt`, `travamento_ram.bin` e `travamento_iop.bin`.
+  - `tools/teste_jogo/piloto.py` corre de verdade pela linha da IA. Os números das Correções #20 e #21 vieram de um carro quase parado e não representam uma corrida.
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).
