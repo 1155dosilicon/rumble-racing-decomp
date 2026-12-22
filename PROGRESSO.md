@@ -5,12 +5,12 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
 ## Estado Atual (Resumo para Retomar — 21/12/2026)
 - **O que JÁ funciona (nativo Windows x86_64, `recomp\build\rumble_recomp.exe`):**
   - Boot completo, tela de Memory Card com fontes nítidas, tela de carregamento `FE.LSC;1`, **Menu Principal**, **seleção de veículos 2P**, **1 Player funcionando** (controle na porta 0; porta 1 só lê 2º gamepad) e **corridas 3D jogáveis** (testadas `Purple Haze` e `Tiberius` com céu, iluminação, 8 carros, HUD, minimapa, velocímetro e contagem `3..2..1..GO!!!`).
-  - Todas as 13 correções estão documentadas abaixo (#1 a #13).
+  - Todas as 15 correções estão documentadas abaixo (#1 a #15).
   - Builds otimizados em `Release`, sem logs agressivos (`PS2X_ENABLE_RUNTIME_LOGS=OFF`, `PS2X_ENABLE_AGRESSIVE_LOGS=OFF`, sem `PS2_FUNCTION_LOG_TRACKER`).
-- **Desempenho medido:**
-  - `VU1Interpreter`: `2.48M` → **`3.38M pairs/s`** (+36% após Correção #13), ainda em **`95.6%`** da thread EE.
-  - FPS na pista `Tiberius`: **~3,2 FPS** (`103k–111k tristrips/s`).
-  - Teto atual do rasterizador CPU (`gs_cpu_backend.cpp`): **~8–9 FPS** na `Tiberius` (`gs-thread` 37,7% ocupada a 3,2 FPS; `submitOther=15.5%`, `serialBatch=9.7%`).
+- **Desempenho medido (largada da `True Grits`, acelerando, vsyncs/s do `[vustats]`):**
+  - Antes: **~4 FPS** → VU1 novo (Correção #14): **~7,7 FPS** → VU1 + GS novos (Correção #15): **~12,6 FPS**.
+  - VU1: ~195 → **~32 ns por ciclo** em replay isolado; na corrida, `~4,2M` → **`~19,5M cycles/s`**.
+  - Gargalo atual: thread EE/VU1 (`vu1Busy=83,6%`); `gs-thread` ~80% ociosa.
 - **Comandos rápidos:**
   - Build (sempre `ps2_runtime` primeiro!):
     `cmake --build PS2Recomp\build --target ps2_runtime -j 8; if ($LASTEXITCODE -eq 0) { cmake --build recomp\build --target rumble_recomp -j 8 }`
@@ -18,9 +18,9 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
     `.\recomp\build\rumble_recomp.exe disc\SLUS_201.74`
   - Rodar com métricas (`[gsstats]` + `[vustats]`):
     `$env:PS2X_GS_STATS=1; .\recomp\build\rumble_recomp.exe disc\SLUS_201.74 1> recomp\live_out.log 2> recomp\live_err.log`
-- **Arquivos modificados em `PS2Recomp/` (11 arquivos — salvar em `patches/` ao commitar):**
-  - `ps2xRuntime/include/runtime/ps2_vu1.h` (contadores ativos + `const &` em `getDecodedInstructionPairForPc`)
-  - `ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp` (Correção #13 + `[vustats]` sob `PS2X_GS_STATS=1`)
+- **Arquivos modificados em `PS2Recomp/` (salvos em `patches/ps2recomp-5f8756a.patch`; aplicar com `git apply` sobre o commit `5f8756a`):**
+  - `ps2xRuntime/include/runtime/ps2_vu1.h` e `ps2xRuntime/src/lib/vu/*` (Correções #13 e #14 + `[vustats]` sob `PS2X_GS_STATS=1`)
+  - `ps2xRuntime/include/runtime/gs/{gs_cpu_backend,gs_texture_page_cache,ps2_gs_memory}.h` e `ps2xRuntime/src/lib/gs/{gs_cpu_backend,ps2_gs_memory}.cpp` (Correção #15)
   - `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (`sceCdCallback` + disparo de `SCECdFuncRead=1`)
   - `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (`ctx->cop0_count = static_cast<uint32_t>(m_eeCycle)`)
   - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (EOF limpo em `sceMpegGetPicture` quando `!PS2X_HAS_FFMPEG`)
@@ -34,12 +34,12 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `0x001B6100 -> -1`, `0x001AB860 -> 1`, `0x001ABA00 -> 0`, `0x001B6290 -> 0` (`AUDIO.IRX` SIF bypass)
   - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
 - **O que FALTA fazer (backlog):**
-  1. **Desempenho 3D:** (a) curto prazo: fast-path no `VU1Interpreter` + reduzir `submitOther`/`serialBatch` no `gs_cpu_backend.cpp` (~3 → ~6–9 FPS); (b) 30–60 FPS real: backend GPU (OpenGL/Vulkan) + recompilação/JIT de VU1.
-  2. **Física/sobreposição dos carros:** verificar os carros vermelho/roxo sobrepostos na largada da `Tiberius` (`2026-12-21_21-42-57.png`).
+  1. **Física — carro sem tração (bug confirmado):** na `True Grits`, com 12 s de prova, `Silver Streak` patina a `002 MPH` quase parado, e os rivais mal saem do lugar. Não é efeito do FPS: o tempo da prova avança ~1/60 s por vsync. Verificar também os carros vermelho/roxo sobrepostos na largada da `Tiberius`.
+  2. **Desempenho 3D:** próximo alvo é a thread EE/VU1 (recompilação/JIT do microcódigo VU1). O GS sozinho permitiria ~40 FPS (estimativa).
   3. **Áudio real (`AUDIO.IRX`):** ponte SIF EE↔IOP bidirecional (`SIF.cpp` + `iop_rpc.cpp`) para remover os 4 bypasses temporários em `rumble_overrides.cpp`.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + resolver `guestMalloc` (que falhou no boot para `sceMpegCbNodata` e `sceGsExecLoadImage`) e remover `stubSkipFmv`.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
-  6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8`, salvar patches do `PS2Recomp/` em `patches/`, adicionar `*.cue` ao `.gitignore` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
+  6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
 
 ## Etapa 0 — Congelar a decomp e preparar o repositório [CONCLUÍDA]
 - **O que foi feito:**
@@ -197,6 +197,14 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
     - Vazão do VU1 subiu **+36%**: `2.48M` → **`3.38M pairs/s`** (`~284 ns/par`), `103k–111k tristrips/s`, `vu1Busy=95.6%`, `vsync` em ~**3,2 FPS** (`16` vsyncs/5s).
     - `Tiberius` pareceu mais pesado que `Purple Haze` por ter muito mais geometria; o `gsstats` mostrou `gs-thread` em **37,7% ocupada** a 3,2 FPS (`idle=62.3%`, `submitOther=15.5%`, `serialBatch=9.7%`, `untracked=6.6%`, `alone=4.1%`) — o que coloca o **teto do rasterizador CPU** atual em torno de **~8–9 FPS** nessa pista.
     - Carros vermelho/roxo sobrepostos na largada (print durante a contagem `1`, `-02.2 Tiberius`, `Lap: 00:00.00`) — provável física/AI da largada ou delta de frame lento (nossas otimizações no VU1 preservaram a semântica exata).
+- **Correção #14 — Reescrita do núcleo do interpretador VU1 (`ps2_vu1.h`, `src/lib/vu/*`):**
+  - Escritas em VF/VI/ACC são imediatas (as leituras já têm interlock); só MAC/status/clip, Q, P e XGKICK continuam atrasados. Handlers escolhidos na decodificação, FMAC em SSE4.1 com flags calculadas em `double` (o `long double` ficou só para os casos-limite), XGKICK copiado em bloco, cache de decodificação validado pelas próprias palavras da instrução.
+  - **Verificado:** 6.000 chamadas reais gravadas na corrida com resultado idêntico bit a bit ao interpretador anterior (registradores, flags, ciclos, memória do VU e pacotes GIF); 41/41 testes de VU1 do PS2Recomp.
+- **Correção #15 — Rasterizador GS em SSE4.1 e fila por pacotes (`gs/*`):**
+  - Laços SIMD para triângulos/sprites CT32/CT24 com Z32/Z24, comandos enviados em pacotes de 64 e sprites que leem o próprio framebuffer desenhados em paralelo. Em replay de direção: `134` → `~24 ms/quadro`.
+  - **Verificado:** VRAM e quadros idênticos em 5 capturas da primeira corrida. Outras pistas e corridas completas ainda não foram comparadas.
+  - O teste `CT32 raster writes alias cleanly...` do PS2Recomp passou a falhar porque lê a VRAM sem sincronizar; com 1 thread ou `TEXFLUSH` antes da leitura ele passa. Outras 3 falhas (`sceGsExecLoadImage`) já existiam, por causa da Correção #4.
+- **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).
   2. **Checar pequeno corte à esquerda** do rodapé na seleção de veículos (`"enu"` em `2026-12-21_21-18-35.png` — conferir `DISPLAY1` / `scissor` / offset X).
