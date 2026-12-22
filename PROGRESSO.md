@@ -23,6 +23,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `ps2xRuntime/include/runtime/gs/{gs_cpu_backend,gs_texture_page_cache,ps2_gs_memory}.h` e `ps2xRuntime/src/lib/gs/{gs_cpu_backend,ps2_gs_memory}.cpp` (Correção #15)
   - `ps2xRuntime/include/runtime/ps2_vu1_recompiled.h` e `ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp` (Correção #16)
   - `ps2xRuntime/include/ps2_runtime_macros.h` e `ps2xTest/src/ps2_float_semantics_tests.cpp` (Correção #17)
+  - `ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp` e `ps2xTest/src/pad_input_tests.cpp` (Correção #18)
   - `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (`sceCdCallback` + disparo de `SCECdFuncRead=1`)
   - `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (`ctx->cop0_count = static_cast<uint32_t>(m_eeCycle)`)
   - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (EOF limpo em `sceMpegGetPicture` quando `!PS2X_HAS_FFMPEG`)
@@ -216,6 +217,10 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Em `0x00162670` (altura do chão), as conversões em `0x162774` (x) e `0x162788` (z) escolhiam a célula errada da grade em cerca de metade das consultas, e o jogo recebia "sem chão". Isolado por ponto de chamada: só essas duas já causam o bug, e sem elas ele some.
   - Também corrige o `dt` da física em `0x164D48` (0,0175 → 0,016667; o jogo andava ~5% rápido).
   - **Verificado no jogo (`True Grits`):** de `002 MPH` aos 14 s para `119 MPH`; os rivais largam e avançam normalmente no minimapa. Por mudar um macro, exige recompilar todo o `recomp/output`.
+- **Correção #18 — Analógicos sem função (`Stubs/Pad.cpp`):**
+  - O jogo (`0x00122A00`) procura o modo 7 (DualShock) na tabela de `scePadInfoMode` para ligar os analógicos. O runtime listava só o modo atual (4, digital), e o jogo tratava o controle como digital. Agora a tabela é fixa, `{4, 7}`.
+  - **Verificado no jogo:** analógico esquerdo vira o carro (na versão anterior era ignorado), direito acelera/dá ré, `○` freia, `Select` segurado reposiciona. Mapa completo em `Game Options → Controller Config`.
+  - Ainda sem efeito: buzina (depende do áudio) e vibração (`scePadSetActDirect` só responde sucesso).
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).

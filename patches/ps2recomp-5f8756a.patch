@@ -1356,7 +1356,7 @@ index 44eaef4..c6e4572 100644
                  !g_mpeg_stub_state.currentCdStreamEofSeen &&
                  !playback.streamEnded &&
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..f3b910f 100644
+index b9551a3..cdf727f 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 @@ -100,26 +100,40 @@ namespace ps2_stubs
@@ -1421,7 +1421,33 @@ index b9551a3..f3b910f 100644
                  }
              }
  
-@@ -664,7 +681,7 @@ namespace ps2_stubs
+@@ -545,16 +562,22 @@ namespace ps2_stubs
+             setReturnS32(ctx, currentId);
+             return;
+         case 3: // PAD_MODECUROFFS
+-            setReturnS32(ctx, 0);
++            setReturnS32(ctx, portState->analogMode ? 1 : 0);
+             return;
+         case 4: // PAD_MODETABLE
++            // A DualShock lists both modes whatever the current one is. Games look for
++            // its ID here and pass the index to scePadSetMainMode to enable the sticks.
+             if (index == -1)
+             {
+-                setReturnS32(ctx, 1); // one available mode
++                setReturnS32(ctx, 2);
+             }
+             else if (index == 0)
+             {
+-                setReturnS32(ctx, currentId);
++                setReturnS32(ctx, kPadTypeDigital);
++            }
++            else if (index == 1)
++            {
++                setReturnS32(ctx, kPadTypeDualShock);
+             }
+             else
+             {
+@@ -664,7 +687,7 @@ namespace ps2_stubs
          PS2_IF_AGRESSIVE_LOGS({
              if (g_padReadLogCount < 48)
              {
@@ -7005,6 +7031,36 @@ index 6974254..31a50b9 100644
 +    default: return UpperOps::selectArithmetic<true>(special);
      }
  }
+diff --git a/ps2xTest/src/pad_input_tests.cpp b/ps2xTest/src/pad_input_tests.cpp
+index f5fbe70..6734bc3 100644
+--- a/ps2xTest/src/pad_input_tests.cpp
++++ b/ps2xTest/src/pad_input_tests.cpp
+@@ -325,7 +325,15 @@ void register_pad_input_tests()
+             setRegU32(ctx, 6, 4);
+             setRegU32(ctx, 7, static_cast<uint32_t>(-1));
+             ps2_stubs::scePadInfoMode(rdram.data(), &ctx, nullptr);
+-            t.IsTrue(static_cast<uint32_t>(getRegU32(&ctx, 2)) >= 1u, "scePadInfoMode table count should be non-zero");
++            t.IsTrue(static_cast<uint32_t>(getRegU32(&ctx, 2)) == 2u, "a DualShock should list two modes");
++
++            // Listed while still digital, so that games can find it and switch.
++            setRegU32(ctx, 4, 0u);
++            setRegU32(ctx, 5, 0u);
++            setRegU32(ctx, 6, 4);
++            setRegU32(ctx, 7, 1u);
++            ps2_stubs::scePadInfoMode(rdram.data(), &ctx, nullptr);
++            t.Equals(static_cast<uint32_t>(getRegU32(&ctx, 2)), static_cast<uint32_t>(7), "mode table should list DualShock while digital");
+ 
+             setRegU32(ctx, 4, 0u);
+             setRegU32(ctx, 5, 0u);
+@@ -358,7 +366,7 @@ void register_pad_input_tests()
+             setRegU32(ctx, 6, 4);
+             setRegU32(ctx, 7, 0u);
+             ps2_stubs::scePadInfoMode(rdram.data(), &ctx, nullptr);
+-            t.Equals(static_cast<uint32_t>(getRegU32(&ctx, 2)), static_cast<uint32_t>(7), "mode table entry should return DualShock in analog mode");
++            t.Equals(static_cast<uint32_t>(getRegU32(&ctx, 2)), static_cast<uint32_t>(4), "mode table should not depend on the current mode");
+ 
+             closePadPort(ctx, rdram);
+         });
 diff --git a/ps2xTest/src/ps2_float_semantics_tests.cpp b/ps2xTest/src/ps2_float_semantics_tests.cpp
 index ff76aef..1853ba7 100644
 --- a/ps2xTest/src/ps2_float_semantics_tests.cpp
