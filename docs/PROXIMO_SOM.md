@@ -1,4 +1,4 @@
-# Próxima etapa: desempenho (som concluído)
+# Estado: som e vídeos concluídos; próxima tarefa, liberar as pistas
 
 Atualizado em 22/12/2026, no branch `recomp-estatica` (nada enviado ao GitHub).
 Histórico completo das correções em `PROGRESSO.md`. O caminho ativo é a recompilação
@@ -10,13 +10,14 @@ decompilação antiga, que está pausada.
 - O usuário jogou 8 min na `True Grits` e na `Flip Out` depois da Correção #20 e ainda notou desacelerações no som em partes das pistas. A Correção #21 atacou isso; falta ele testar de novo.
 - **Travamento em aberto (22/12, `Flip Out`):** o jogo congelou logo depois de um nitro de manobra, com o som preso tocando. Ainda não foi reproduzido nem explicado; ver "Travamento".
 - Os números antigos (57,7 e 56,7) vieram de um carro quase parado na parede e **não valem como corrida real**. Números com o piloto novo em "Desempenho".
-- Sem reverb, sem vibração, vídeos `.FLM` pulados.
+- Vídeos `.FLM` tocam com som (Correção #24); ver "Vídeos".
+- Sem reverb, sem vibração.
 
 ## Ao retomar
 0. Se o usuário relatar outro travamento, ler `recomp/build/travamento.txt`, `travamento_ram.bin` (jogo) e `travamento_iop.bin` (som) antes de qualquer teste: a próxima execução pode sobrescrevê-los.
 1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois da Correção #21. Os prints dele ficam em `uma pasta local`.
 2. Se ainda houver quedas: `medir.sh ritmo` e `medir.sh lento` (abaixo) na pista citada e atacar as funções quentes (ver "Desempenho").
-3. Se estiver bom, escolher com ele: reverb, vídeos `.FLM` ou as pendências menores.
+3. Próxima tarefa combinada: liberar as pistas. Achar onde o jogo guarda o que está liberado (memória e save), guardar uma cópia do save atual e preparar um com todas abertas; depois, uma corrida curta em cada pista. Uma pista já conhecida: `0x19B7D0` (Showcase) mostra 2 ou 3 vídeos conforme o byte `0x228723`, provável liberação do `PAYOFF`.
 
 ## Travamento
 - **Vigia:** se nenhum pacote GIF chega por 4 s, `StallRecorder` (`ps2_runtime.cpp`) grava os três arquivos ao lado do executável e imprime `[stall]`. Uma pausa longa legítima sem desenho também o dispara.
@@ -27,7 +28,7 @@ decompilação antiga, que está pausada.
 - **Corrigido no caminho (Correção #23):** o agendador do EE ignorava `di`/`ei` e trocava de thread no meio de um tratador. A confirmação de som (`0x1ABD80`) chama o `free` do jogo (`0x121230`), que usa a mesma tabela do `malloc` (`0x120E60`), protegida por `di`. **Não está provado que seja a causa:** em ~5 min de `Flip Out` e 45 s de `True Grits`, `held_irqs` (linha `[perf]`) ficou em 0, ou seja, a situação não ocorreu.
 - **O laço de `0x90A0` só é alcançável no início:** o despertar extra vem de um comando que chega antes do primeiro `SleepThread` do driver. Em corrida o protocolo é um a um (cada lado só envia depois da confirmação), então esse laço não explica um travamento no meio da pista.
 - **Revisado sem achar defeito:** ordem das travas da `GIFThread` e da `GSThread`.
-- **Ainda sem verificar:** `dispatchSifCommand` descarta o comando em silêncio se o `guestMalloc` falhar; um comando perdido pararia o som e o jogo para sempre.
+- **Comando de som perdido:** `dispatchSifCommand` agora avisa no log (`[SIF] LOST`) quando descarta um; um só bastaria para parar o som e o jogo. Nenhum aviso apareceu nos testes dos vídeos.
 - Jogo: `0x1AB860` espera a resposta (`gp+0x1AEC`), `0x1ABA00` envia o lote (espera `gp+0x1FE8`), `0x1ABD80` recebe. Filas de 8 posições em `gp+0x3110` (jogo) e `0x169B0` (driver).
 
 ## Jogo: endereços úteis (`gp` = `0x1F16F0`)
@@ -40,7 +41,7 @@ decompilação antiga, que está pausada.
 - Jogo → IOP: `sceSifSendCmd` (`Kernel/Stubs/SIF.cpp`) → `IopSubsystem::sendSifCommand` → fila no `iop_emulator.cpp` → `IopRpcBridge::deliverCommand`.
 - IOP → jogo: `dispatchSifCmdImport` 12/13 → `dispatchSifCommand`. O comando `0x80000001` grava o SREG direto.
 - Os handlers de vblank do IOP (`vblank:8/9`) são chamados: o driver tira deles o seu relógio.
-- `recomp/rumble_overrides.cpp` liga `0x10B630`, `0x10B648` e `0x10BB50` às versões do runtime. Resta um só desvio: `0x001B9420` (vídeos).
+- `recomp/rumble_overrides.cpp` liga `0x10B630`, `0x10B648`, `0x10BB50` e `0x107450` (`sceMpegDelete`) às versões do runtime. Não resta nenhum desvio, a não ser que o runtime seja compilado sem FFmpeg (aí os vídeos são pulados).
 - Heap do jogo: o limite passou de `0x1F00000` para `0x1FC0000`. Antes o jogo encolhia o pool principal até ocupar tudo e o buffer de som não cabia; era o antigo "esgotamento do `guestMalloc`". Os pools internos do runtime foram para `0x80000`–`0xB1000`, área do kernel do PS2.
 - Abaixo de 60 vsyncs/s, `Spu2TimeStretcher` (`ps2_audio_stream.cpp`) alonga o som sem mudar o tom, até metade da velocidade. Quedas de ~1 s são absorvidas pela reserva (125 ms) antes de alongar.
 
@@ -51,7 +52,15 @@ Diagnóstico (variáveis de ambiente):
 
 ## Som: o que falta
 - Reverb: o driver chama `sceSdSetEffectAttr` (`libsd:23`), mas `iop_spu2.cpp` não emula o efeito. Não foi verificado quais pistas o usam.
-- Vídeos `.FLM`: dependem do FFmpeg. Os chunks `VAGM` ainda não foram testados com o driver ativo.
+
+## Vídeos (`.FLM`)
+- O runtime usa o FFmpeg (`PS2X_ENABLE_FFMPEG=ON`), que o CMake baixa para `PS2Recomp/build/ThirdParty`. `recomp/CMakeLists.txt` lê essa opção do cache do runtime e copia as DLLs para junto do jogo: sem elas o executável não abre.
+- Quem toca é `0x1B9420(caminho, função de pular, dado, opções)`: `EAGAMES` e `INTRO` na abertura (`0x183750`); `INTRO`, `CREDITS` e `PAYOFF` em `0x19B7D0`. O jogo não deixa pular a `EAGAMES`.
+- `sceMpegGetPicture` pede dados ao jogo (`0x1B7D10`), que entrega um bloco `MPG2` por `sceMpegAddBs`. A biblioteca original arredonda o tamanho para `(n + 19) & ~15`; sem isso a imagem se corrompe.
+- O log mostra `[MPEG] movie started` e `movie ended`, com quadros e vsyncs (o normal são 2 vsyncs por quadro).
+- Os blocos `VAGM` têm metade esquerda e metade direita, a 22.050 Hz.
+- `RUMBLE_FILME=PAYOFF.FLM jogo.sh abrir` toca outro vídeo no lugar da `INTRO`, só no executável de teste.
+- Pendências menores: o último quadro de cada vídeo não aparece; ~0,5 s de lentidão no começo da `INTRO`, com a tela ainda preta (causa não encontrada).
 
 ## Desempenho
 - Threads: EE (jogo, VU1, IOP) → `GIFThread` (decodifica pacotes, `GS::setAsyncPackets`) → `GSThread` (prepara os lotes) → desenhistas.
@@ -74,14 +83,14 @@ Diagnóstico (variáveis de ambiente):
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
-`montar` (depois de compilar), `corrida [N]` (0 = `True Grits`, 1 = `Flip Out`), `segurar 4000`, `foto arq.png`, `log`, `fechar`.
-Usa `%LOCALAPPDATA%\rumble-teste`, com memory card próprio. **Não apagar essa pasta com `rm -rf`:** `DATA` e `MODULES` são junções para `disc/`.
+`montar` (depois de compilar), `menu`, `corrida [N]` (0 = `True Grits`, 1 = `Flip Out`), `segurar 4000`, `foto arq.png`, `log`, `fechar`.
+Usa `build/rumble-teste` (dentro do projeto, fora do git), com memory card próprio. **Não apagar essa pasta com `rm -rf`:** `DATA` e `MODULES` são junções para `disc/`.
 
 Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e depois
 `cmake --build recomp/build --target rumble_recomp -j 8`.
 `recomp/build` usa `CMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG` (antes `-O1`); ao recriar a pasta, passar essa opção.
 
-`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 551 de 556. O `ctest` do cache do GS dá 43 de 45 (`alias_lanes` e `physical_tag_aliases` já falhavam antes da Correção #21).
+`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 552 de 557. O `ctest` do cache do GS dá 43 de 45 (`alias_lanes` e `physical_tag_aliases` já falhavam antes da Correção #21).
 As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:

@@ -3,6 +3,8 @@
 #   jogo.sh montar              liga o executavel de teste (depois de compilar recomp/build)
 #   jogo.sh corrida [N]         abre o jogo e larga na N-esima pista a direita: 0 True Grits, 1 Flip Out (~45 s)
 #   jogo.sh abrir               so abre o jogo
+#                               com RUMBLE_FILME=PAYOFF.FLM ou CREDITS.FLM, esse video toca no lugar da INTRO
+#   jogo.sh menu                abre e vai ate o menu principal, pulando a INTRO (~30 s)
 #   jogo.sh toque MASCARA [S]   aperta por S segundos (padrao 0.13) e solta
 #   jogo.sh segurar "MASCARA [LX LY RX RY]"
 #   jogo.sh foto ARQ.png        captura a janela
@@ -15,7 +17,7 @@ AQUI=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$AQUI/../.." && pwd)
 # Pasta separada: tem memory card proprio. DATA e MODULES sao juncoes para disc/:
 # nunca apague esta pasta com rm -rf; remova antes as juncoes com rmdir.
-JOGO=${RUMBLE_TESTE:-$(cygpath "$LOCALAPPDATA")/rumble-teste}
+JOGO=${RUMBLE_TESTE:-$RAIZ/build/rumble-teste}
 BUILD=${RUMBLE_BUILD:-$RAIZ/recomp/build}
 PAD=$JOGO/pad.txt
 EXE=$JOGO/rumble_teste.exe
@@ -27,11 +29,12 @@ montar() {
     done
     for f in SLUS_201.74 SYSTEM.CNF GLBLDATA.PS2; do [ -e "$JOGO/disc/$f" ] || cp "$RAIZ/disc/$f" "$JOGO/disc/"; done
     local cmd cxx obj=$(cygpath -m "$JOGO/pad_teste.o")
-    cmd=$(ninja -C "$BUILD" -t commands rumble_recomp | tail -1 | sed 's/^.*cd \. && //; s/ && cd \..*$//' | tr '\\' '/')
+    cmd=$(ninja -C "$BUILD" -t commands rumble_recomp | tail -1 | sed 's/^.*cd \. && //; s/ && .*$//' | tr '\\' '/')
     cxx=${cmd%% *}
-    "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" -c "$(cygpath -m "$AQUI/pad_teste.cpp")" -o "$obj"
+    "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xIOP/include")" -c "$(cygpath -m "$AQUI/pad_teste.cpp")" -o "$obj"
     echo "${cmd#* }" | sed "s# -o rumble_recomp.exe# $obj -o $(cygpath -m "$EXE")#; s# -Wl,--out-implib,[^ ]*##" > "$JOGO/link.rsp"
     (cd "$BUILD" && "$cxx" "@$(cygpath -m "$JOGO/link.rsp")")
+    cp -u "$BUILD"/*.dll "$JOGO/" 2> /dev/null || true # FFmpeg
     ls -la "$EXE"
 }
 segurar() { echo "$1" > "$PAD"; }
@@ -41,9 +44,19 @@ abrir() {
     cd "$JOGO"
     RUMBLE_PAD=$(cygpath -m "$PAD") PS2X_GS_STATS=1 nohup "$EXE" disc/SLUS_201.74 > "$JOGO/saida.log" 2> "$JOGO/erro.log" &
 }
+filmes() { grep -ac "\[MPEG\] movie $1" "$JOGO/erro.log" || true; }
+esperar_filme() { # started|ended N: espera ate o N-esimo, no maximo 40 s
+    for ((i = 0; i < 160; i++)); do [ "$(filmes "$1")" -ge "$2" ] && return; sleep 0.25; done
+    echo "o video $2 nao chegou a '$1'" >&2; return 1
+}
+menu() { # passa pelo memory card e pula a INTRO (a EAGAMES o jogo nao deixa pular)
+    abrir; sleep 9; toque 4000 0.3
+    esperar_filme started 2; sleep 1; toque 4000 0.3
+    esperar_filme ended 2; sleep 5
+}
 corrida() {
-    abrir; sleep 11
-    for t in 3 4 3 3 3; do toque 4000 0.5; sleep $t; done
+    menu
+    for t in 3 3 3; do toque 4000 0.5; sleep $t; done
     for ((i = 0; i < ${1:-0}; i++)); do toque 0020; sleep 1; done
     for t in 4 1; do toque 4000 0.5; sleep $t; done
 }
@@ -51,11 +64,12 @@ corrida() {
 case "$1" in
 montar) montar ;;
 abrir) abrir ;;
+menu) menu ;;
 corrida) corrida "$2" ;;
 toque) toque "$2" "$3" ;;
 segurar) segurar "$2" ;;
 foto) pwsh -NoProfile -File "$(cygpath -m "$AQUI/foto.ps1")" "$(cygpath -w "$2")" ;;
 log) grep -a 'stats\]' "$JOGO/erro.log" | tail -"${2:-6}" ;;
 fechar) taskkill //F //IM rumble_teste.exe > /dev/null ;;
-*) sed -n '2,14p' "$0" ;;
+*) sed -n '2,16p' "$0" ;;
 esac

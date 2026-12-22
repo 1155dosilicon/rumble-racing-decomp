@@ -34,7 +34,7 @@ import sys,time,math,os,re
 GP=0x1F16F0; JOGADOR=GP+0xBB0; NOS=GP+0x1050
 def main():
     dur=float(sys.argv[1]); poder='--sem-poder' not in sys.argv
-    pasta=os.path.join(os.environ['LOCALAPPDATA'],'rumble-teste'); pad=os.path.join(pasta,'pad.txt'); log=os.path.join(pasta,'erro.log')
+    pasta=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','build','rumble-teste'); pad=os.path.join(pasta,'pad.txt'); log=os.path.join(pasta,'erro.log')
     raiz=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..'); r=Ram(elf=os.path.join(raiz,'disc','SLUS_201.74')) if os.path.exists(os.path.join(raiz,'disc')) else Ram()
     u=lambda a:struct.unpack('<I',r.read(a,4))[0]
     car=u(JOGADOR); base=u(NOS)

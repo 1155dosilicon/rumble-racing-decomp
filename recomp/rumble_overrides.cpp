@@ -9,9 +9,7 @@
 namespace
 {
 #if !PS2X_HAS_FFMPEG
-    // Temporary override until FFmpeg is enabled. Without a decoder the movie cannot play. Before AUDIO.IRX
-    // worked, opening the stream also stalled loading at 0%: its VAGM audio chunks hold CD buffer references
-    // (gp[-0x1B48]) until the driver consumes them. Not retested with the driver running.
+    // Only for runtimes built without FFmpeg: without a decoder the movie cannot play.
     void stubSkipFmv(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         (void)runtime;
@@ -30,7 +28,9 @@ namespace
         runtime.registerFunction(0x0010B630u, &ps2_stubs::sceSifGetSreg);
         runtime.registerFunction(0x0010B648u, &ps2_stubs::sceSifSetSreg);
         runtime.registerFunction(0x0010BB50u, &ps2_stubs::sceSifSendCmd); // isceSifSendCmd
-#if !PS2X_HAS_FFMPEG
+#if PS2X_HAS_FFMPEG
+        runtime.registerFunction(0x00107450u, &ps2_stubs::sceMpegDelete); // frees the decoder and its frames
+#else
         runtime.registerFunction(0x001B9420u, &stubSkipFmv);
 #endif
     }

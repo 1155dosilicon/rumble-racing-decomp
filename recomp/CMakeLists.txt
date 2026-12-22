@@ -9,6 +9,10 @@ set(PS2RECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../PS2Recomp")
 set(PS2RECOMP_BUILD "${PS2RECOMP_ROOT}/build")
 set(RECOMP_OUT "${CMAKE_CURRENT_SOURCE_DIR}/output")
 
+# FFmpeg (videos .FLM) segue a opcao com que o runtime foi compilado, para os dois lados concordarem.
+load_cache("${PS2RECOMP_BUILD}" READ_WITH_PREFIX RUNTIME_ PS2X_ENABLE_FFMPEG)
+set(FFMPEG_BIN "${PS2RECOMP_BUILD}/ThirdParty/ffmpeg-prefix/src/ffmpeg_external/bin")
+
 if(EXISTS "${PS2RECOMP_ROOT}/ps2xRuntime/CMakeLists.txt")
     find_program(SCCACHE_PROG sccache)
     if(SCCACHE_PROG)
@@ -77,7 +81,7 @@ target_include_directories(rumble_recomp PRIVATE
 
 target_compile_definitions(rumble_recomp PRIVATE
     PS2_RUNTIME_LOGS=0
-    PS2X_HAS_FFMPEG=0
+    PS2X_HAS_FFMPEG=$<BOOL:${RUNTIME_PS2X_ENABLE_FFMPEG}>
     PS2X_DEFAULT_BOOT_ELF="disc/SLUS_201.74"
 )
 
@@ -102,5 +106,18 @@ target_link_libraries(rumble_recomp PRIVATE
     user32
     advapi32
 )
+
+if(RUNTIME_PS2X_ENABLE_FFMPEG)
+    target_link_libraries(rumble_recomp PRIVATE
+        "${FFMPEG_BIN}/avcodec.lib"
+        "${FFMPEG_BIN}/avutil.lib"
+        "${FFMPEG_BIN}/swscale.lib"
+    )
+    add_custom_command(TARGET rumble_recomp POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-Dsource_dir=${FFMPEG_BIN}" "-Ddest_dir=$<TARGET_FILE_DIR:rumble_recomp>"
+                -P "${PS2RECOMP_ROOT}/ps2xRuntime/cmake/CopyFfmpegDlls.cmake"
+        VERBATIM
+    )
+endif()
 
 target_link_options(rumble_recomp PRIVATE -static)

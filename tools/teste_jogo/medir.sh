@@ -5,7 +5,7 @@
 #   medir.sh lento [PISTA]             perfil das 2 threads mais ocupadas so nos segundos abaixo de 58,5
 # PISTA: 0 = True Grits, 1 = Flip Out.
 cd "$(dirname "$0")/../.." || exit 1
-D=tools/teste_jogo; J=$D/jogo.sh; T=$(cygpath "$LOCALAPPDATA")/rumble-teste; L=$T/erro.log
+D=tools/teste_jogo; J=$D/jogo.sh; T=$PWD/build/rumble-teste; L=$T/erro.log
 NM=${LLVM_NM:-$LOCALAPPDATA/anvil/toolchains/llvm/bin/llvm-nm.exe}
 export PS2X_PERF_LOG=1 PS2X_PERF_INTERVAL=1
 modo=${1:-ritmo}; pista=${2:-0}; segundos=${3:-60}

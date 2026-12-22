@@ -26,7 +26,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp` e `ps2xTest/src/pad_input_tests.cpp` (Correção #18)
   - `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (`sceCdCallback` + disparo de `SCECdFuncRead=1`)
   - `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (`ctx->cop0_count = static_cast<uint32_t>(m_eeCycle)`)
-  - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (EOF limpo em `sceMpegGetPicture` quando `!PS2X_HAS_FFMPEG`)
+  - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (Correções #9 e #24)
   - `ps2xRuntime/src/lib/Kernel/Stubs/IPU.cpp` (matriz padrão MPEG-2 em `sceIpuInit`)
   - `ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp` (buffer host em `sceGsExecLoadImage`)
   - `ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp` (`findGamepadByIndex`, porta/slot no fallback)
@@ -35,12 +35,12 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `ps2xRuntime/src/lib/ps2_memory.cpp` (`D_CTRL (0x1000E000) = 1` + logs de bloqueio DMA)
 - **Overrides temporários em `recomp/rumble_overrides.cpp`:**
   - Os 4 desvios do `AUDIO.IRX` foram removidos (Correção #19).
-  - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
+  - `0x001B9420` (`stubSkipFmv`): só existe se o runtime for compilado sem FFmpeg.
 - **O que FALTA fazer (backlog):**
   1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
   2. **[PRÓXIMA ETAPA — ver `docs/PROXIMO_SOM.md`] Desempenho 3D:** medido agora em corrida real com `piloto.py` (ver o documento). Há um travamento em aberto (Correção #22).
   3. **Áudio (`AUDIO.IRX`): funcionando (Correção #19).** Falta o reverb do SPU2.
-  4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + remover `stubSkipFmv`.
+  4. ~~Vídeos (`.FLM`)~~: feitos na Correção #24.
   5. **UI / corte menor:** checar corte à esquerda no rodapé `"enu"` na seleção de veículos 2P (`2026-12-21_21-18-35.png`).
   6. **Limpeza/repositório:** Ghidra CSV para cortar `sub_001D7BB0` em `0x1D7BB8` e remover logs temporários `recomp/test_*.log` / `recomp/*.log`.
 
@@ -251,6 +251,14 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Tratadores (SIF, alarme, vblank, RPC) agora esperam o `ei` quando o jogo está em `di`, e a troca de thread só acontece quando o tratador termina, como no PS2.
   - Dois testes novos, que falham sem a correção. `ps2x_tests`: 551/556 (as mesmas 5 falhas conhecidas).
   - `held_irqs` na linha `[perf]` conta quantos tratadores esperaram; ficou em 0 nas corridas de teste, então o defeito é raro ou não ocorre nelas.
+- **Correção #24 — Vídeos `.FLM` com imagem e som (`Stubs/MPEG.cpp`):**
+  - FFmpeg ligado (`PS2X_ENABLE_FFMPEG=ON`); o pacote MSVC liga sem mudanças com o nosso Clang. O desvio de `0x1B9420` só existe sem FFmpeg.
+  - `sceMpegGetPicture` agora chama a função de "faltam dados" do jogo, em vez de esperar um fluxo de CD que este jogo não usa. `sceMpegAddBs` arredonda o tamanho como a biblioteca original (sem isso, 600 erros de decodificação só na `EAGAMES`; com isso, 0).
+  - Os blocos de som `VAGM` funcionam com o driver real; o carregamento não trava mais.
+  - **Medido:** os 4 vídeos até o fim, a 2 vsyncs por quadro; som começando a até ~30 ms da imagem e sem se afastar mais que isso em 1min45; cores a até 4/255 do original nas fotos do `PAYOFF`. Pular com X e o menu Showcase funcionam.
+  - Corridas depois da mudança (45 s): `True Grits` média 59,8 e pior 55,9; `Flip Out` média 60,0 e pior 59,8.
+  - Aviso `[SIF] LOST` no log quando um comando de som é descartado; nenhum apareceu.
+  - Pastas de teste agora ficam em `build/`, dentro do projeto. O controle de teste não abre mais `pad.txt` a cada leitura (deixava o jogo a 2 vsyncs/s durante a espera da `INTRO`).
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).
@@ -258,5 +266,5 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   3. ~~Investigar esgotamento do `guestMalloc`~~ (resolvido na Correção #19).
   4. ~~Implementar ponte SIF EE→IOP~~ (feito na Correção #19).
   5. **Ghidra CSV** (`ExportPS2Functions.java`) para corrigir a fronteira de `sub_001D7BB0` (limpar os 2.430 avisos).
-  6. **FFmpeg / vídeo (Etapa 5):** habilitar suporte a filmes (MinGW FFmpeg ou decodificador nativo de FLM/IPU).
+  6. ~~FFmpeg / vídeo~~ (feito na Correção #24).
   7. **Salvar patches do `PS2Recomp`** em `patches/` (ou fork) quando for organizar/commitar o repositório.

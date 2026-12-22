@@ -2668,10 +2668,116 @@ index e851bd2..3c37b95 100644
      }
  
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
-index 44eaef4..c6e4572 100644
+index 44eaef4..52bfbc9 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
-@@ -2292,6 +2292,37 @@ namespace ps2_stubs
+@@ -512,6 +512,8 @@ namespace ps2_stubs
+             uint64_t presentationEndTickQ32 = std::numeric_limits<uint64_t>::max();
+             int64_t firstPresentedPts90k = -1;
+             uint64_t ptsPresentationBaseTickQ32 = 0u;
++            uint64_t firstPictureTick = 0u;
++            uint64_t lastPictureTick = 0u;
+         };
+ 
+         struct MpegStreamCallbackEvent
+@@ -551,6 +553,7 @@ namespace ps2_stubs
+         // TODO this resolution should follow runtime resolution
+         constexpr uint32_t kStubMovieWidth = 320u;
+         constexpr uint32_t kStubMovieHeight = 240u;
++        constexpr uint32_t kMpegCbNodata = 1u;
+         constexpr uint32_t kMpegStrM2V = 0u;
+         constexpr uint32_t kMpegStrPCM = 1u;
+         constexpr uint32_t kMpegStrADPCM = 2u;
+@@ -1849,6 +1852,15 @@ namespace ps2_stubs
+         }
+     }
+ 
++    static void logMovieEnd(const MpegPlaybackState &playback)
++    {
++        if (playback.picturesServed != 0u)
++        {
++            std::cerr << "[MPEG] movie ended: pictures=" << playback.picturesServed << " vsyncs="
++                      << playback.lastPictureTick - playback.firstPictureTick << std::endl;
++        }
++    }
++
+     void sceMpegFlush(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         (void)rdram;
+@@ -1877,7 +1889,10 @@ namespace ps2_stubs
+     {
+         const uint32_t mpegAddr = getRegU32(ctx, 4);
+         const uint32_t dataAddr = getRegU32(ctx, 5);
+-        const uint32_t byteCount = getRegU32(ctx, 6);
++        // libmpeg rounds the size this way before starting the IPU DMA. Callers count on it: they pass the
++        // chunk size minus one quadword, and dropping that quadword corrupts the stream.
++        const uint32_t requestedBytes = getRegU32(ctx, 6);
++        const uint32_t byteCount = (requestedBytes + 19u) & ~15u;
+ 
+         size_t copied = 0u;
+         bool wakePictureWaiter = false;
+@@ -1905,7 +1920,7 @@ namespace ps2_stubs
+         {
+             runtime->eeScheduler().completeExternalWait(kMpegPictureWaitType, mpegAddr, KE_OK);
+         }
+-        setReturnS32(ctx, static_cast<int32_t>(copied));
++        setReturnS32(ctx, static_cast<int32_t>(std::min<size_t>(copied, requestedBytes)));
+     }
+ 
+     void sceMpegAddCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -2069,6 +2084,7 @@ namespace ps2_stubs
+         const uint32_t mpegAddr = getRegU32(ctx, 4);
+         {
+             std::lock_guard<std::mutex> lock(g_mpeg_stub_mutex);
++            logMovieEnd(getPlaybackState(mpegAddr));
+             g_mpeg_stub_state.callbacksByMpeg.erase(mpegAddr);
+             g_mpeg_stub_state.playbackByMpeg.erase(mpegAddr);
+         }
+@@ -2280,6 +2296,43 @@ namespace ps2_stubs
+         setReturnU32(ctx, getPlaybackState(mpegAddr).decodeMode);
+     }
+ 
++    // libmpeg asks the game for more data from inside sceMpegGetPicture. The callback answers with
++    // sceMpegAddBs and returns nonzero, or returns zero when the movie is over.
++    [[noreturn]] static void requestMpegData(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime,
++                                             uint32_t mpegAddr, const MpegRegisteredCallback &callback)
++    {
++        const uint32_t cbDataAddr = runtime->guestMalloc(kMpegCallbackDataSize, 16u);
++        if (uint8_t *data = cbDataAddr != 0u ? getMemPtr(rdram, cbDataAddr) : nullptr)
++        {
++            std::memset(data, 0, kMpegCallbackDataSize);
++            *reinterpret_cast<uint32_t *>(data) = kMpegCbNodata;
++        }
++
++        GuestInvocation invocation{};
++        invocation.kind = GuestInvocationKind::HleCall;
++        invocation.context = *ctx;
++        invocation.context.pc = callback.func;
++        SET_GPR_U32(&invocation.context, 4, mpegAddr);
++        SET_GPR_U32(&invocation.context, 5, cbDataAddr);
++        SET_GPR_U32(&invocation.context, 6, callback.data);
++        SET_GPR_U32(&invocation.context, 29, 0u);
++        SET_GPR_U32(&invocation.context, 31, 0u);
++        invocation.onComplete = [rdram, runtime, cbDataAddr](const R5900Context &completed, R5900Context &caller)
++        {
++            if (cbDataAddr != 0u)
++            {
++                runtime->guestFree(cbDataAddr);
++            }
++            if (getRegU32(&completed, 2) == 0u)
++            {
++                setReturnS32(&caller, -1);
++                return;
++            }
++            sceMpegGetPicture(rdram, &caller, runtime);
++        };
++        runtime->eeScheduler().invokeCurrent(std::move(invocation));
++    }
++
+     void sceMpegGetPicture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         const uint32_t mpegAddr = getRegU32(ctx, 4);
+@@ -2292,6 +2345,51 @@ namespace ps2_stubs
          {
              std::unique_lock<std::mutex> lock(g_mpeg_stub_mutex);
              MpegPlaybackState &playback = getPlaybackState(mpegAddr);
@@ -2706,9 +2812,47 @@ index 44eaef4..c6e4572 100644
 +                return;
 +            }
 +#endif
++            // Without a sceCdSt stream nothing else feeds the decoder: the game reads the disc itself.
++            if (playback.decodedFrames.empty() && !playback.streamEnded && g_mpeg_stub_state.cdStreamGeneration == 0u)
++            {
++                const auto &callbacks = g_mpeg_stub_state.callbacksByMpeg[mpegAddr];
++                const auto noData = std::find_if(callbacks.rbegin(), callbacks.rend(), [](const MpegRegisteredCallback &callback)
++                                                 { return !callback.stream && callback.type == kMpegCbNodata; });
++                if (noData != callbacks.rend() && runtime->hasFunction(noData->func))
++                {
++                    const MpegRegisteredCallback callback = *noData;
++                    lock.unlock();
++                    requestMpegData(rdram, ctx, runtime, mpegAddr, callback);
++                }
++            }
++
              if (playback.decodedFrames.empty() &&
                  !g_mpeg_stub_state.currentCdStreamEofSeen &&
                  !playback.streamEnded &&
+@@ -2366,6 +2464,12 @@ namespace ps2_stubs
+                 height = playback.height;
+                 frameCount = playback.picturesServed;
+                 playback.picturesServed += 1u;
++                playback.lastPictureTick = currentTick;
++                if (frameCount == 0u)
++                {
++                    playback.firstPictureTick = currentTick;
++                    std::cerr << "[MPEG] movie started: " << width << 'x' << height << " vsync=" << currentTick << std::endl;
++                }
+                 playback.nextPictureTickQ32 = presentationTargetQ32 + frameIntervalQ32;
+                 playback.presentationEndTickQ32 = playback.nextPictureTickQ32;
+                 haveFrame = true;
+@@ -2432,6 +2536,10 @@ namespace ps2_stubs
+     {
+         (void)rdram;
+         std::lock_guard<std::mutex> lock(g_mpeg_stub_mutex);
++        for (const auto &[mpegAddr, playback] : g_mpeg_stub_state.playbackByMpeg)
++        {
++            logMovieEnd(playback);
++        }
+         const uint64_t cdStreamGeneration = g_mpeg_stub_state.cdStreamGeneration;
+         const uint64_t cdStreamBytesProduced = g_mpeg_stub_state.cdStreamBytesProduced;
+         const uint64_t cdStreamBytesDemuxed = g_mpeg_stub_state.cdStreamBytesDemuxed;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 index b9551a3..cdf727f 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
@@ -2811,7 +2955,7 @@ index b9551a3..cdf727f 100644
                      (gamepad >= 0) && IsGamepadButtonDown(gamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT);
                  const bool startPressed = (data[2] != 0xFFu || data[3] != 0xFFu ||
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
-index 21b7659..aeaa9e6 100644
+index 21b7659..637cdf8 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 @@ -6,6 +6,10 @@
@@ -2894,11 +3038,20 @@ index 21b7659..aeaa9e6 100644
          void seedDefaultSifRegsLocked()
          {
              g_sifRegs.clear();
-@@ -235,12 +229,22 @@ namespace ps2_stubs
+@@ -235,21 +229,40 @@ namespace ps2_stubs
          if (!rdram || !runtime || !packet || packetSize < 16u || packetSize > 112u)
              return false;
  
 +        traceSifCommand("IOP->EE", commandId, packet, packetSize);
++        // Nobody resends these: one lost sound message can leave the game waiting forever.
++        const auto lost = [commandId](const char *reason)
++        {
++            static std::atomic<uint32_t> s_count{0u};
++            const uint32_t count = s_count.fetch_add(1u, std::memory_order_relaxed) + 1u;
++            if (count <= 16u)
++                std::fprintf(stderr, "[SIF] LOST IOP->EE command 0x%x: %s (%u so far)\n", commandId, reason, count);
++            return false;
++        };
          SifCmdHandler registered{};
          {
              std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
@@ -2909,7 +3062,7 @@ index 21b7659..aeaa9e6 100644
 +                // System command 1 is the peer's sceSifSetSreg; the library handles it without a user handler.
 +                constexpr uint32_t kSetSreg = 0x80000001u;
 +                if (commandId != kSetSreg || packetSize < 24u)
-+                    return false;
++                    return lost("no handler");
 +                std::array<uint32_t, 2u> sreg{};
 +                std::memcpy(sreg.data(), static_cast<const uint8_t *>(packet) + 16u, sizeof(sreg));
 +                g_sifSregs[sreg[0]] = sreg[1];
@@ -2918,7 +3071,18 @@ index 21b7659..aeaa9e6 100644
              registered = handler->second;
          }
  
-@@ -273,6 +277,7 @@ namespace ps2_stubs
+         if (!runtime->hasFunction(registered.function))
+-            return false;
++            return lost("handler not recompiled");
+ 
+         const uint32_t packetAddress = runtime->guestMalloc(static_cast<uint32_t>(packetSize), 16u);
+         if (packetAddress == 0u)
+-            return false;
++            return lost("out of guest memory");
+ 
+         uint8_t *const first = getMemPtr(rdram, packetAddress);
+         uint8_t *const last = getMemPtr(rdram, packetAddress + static_cast<uint32_t>(packetSize - 1u));
+@@ -273,6 +286,7 @@ namespace ps2_stubs
              SET_GPR_U32(&invocation.context, 5, registered.argument);
              SET_GPR_U32(&invocation.context, 6, 0u);
              SET_GPR_U32(&invocation.context, 7, 0u);
@@ -2926,7 +3090,7 @@ index 21b7659..aeaa9e6 100644
              SET_GPR_U32(&invocation.context, 29, 0u);
              SET_GPR_U32(&invocation.context, 31, 0u);
              invocation.onComplete = [runtime, packetAddress](const R5900Context &, R5900Context &)
-@@ -289,13 +294,60 @@ namespace ps2_stubs
+@@ -289,13 +303,60 @@ namespace ps2_stubs
          }
      }
  
@@ -10657,6 +10821,104 @@ index 2167956..d8bfbb6 100644
          tc.Run("VIF control commands update MARK MASK ROW and COL registers", [](TestCase &t)
          {
              PS2Memory mem;
+diff --git a/ps2xTest/src/ps2_runtime_expansion_tests.cpp b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+index e0e7b85..c76828d 100644
+--- a/ps2xTest/src/ps2_runtime_expansion_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
+@@ -284,6 +284,52 @@ namespace
+         ctx->pc = 0u;
+     }
+ 
++    constexpr uint32_t kMpegNoDataMainPc = 0x00125060u;
++    constexpr uint32_t kMpegNoDataResumePc = 0x00125070u;
++    constexpr uint32_t kMpegNoDataCallbackPc = 0x00125080u;
++    constexpr uint32_t kMpegNoDataHandle = 0x00126000u;
++    constexpr uint32_t kMpegNoDataImage = 0x00132000u;
++    constexpr uint32_t kMpegNoDataUser = 0x00ABCDE0u;
++    std::vector<int32_t> gMpegNoDataResults;
++    uint32_t gMpegNoDataCalls = 0u;
++    bool gMpegNoDataArgumentsOk = true;
++
++    void testMpegNoDataMain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        setRegU32(*ctx, 4, kMpegNoDataHandle);
++        setRegU32(*ctx, 5, kMpegNoDataImage);
++        ctx->pc = kMpegNoDataResumePc;
++        ps2_stubs::sceMpegGetPicture(rdram, ctx, runtime);
++    }
++
++    void testMpegNoDataResume(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        gMpegNoDataResults.push_back(static_cast<int32_t>(::getRegU32(ctx, 2)));
++        if (gMpegNoDataResults.size() < 2u)
++        {
++            ctx->pc = kMpegNoDataMainPc;
++            return;
++        }
++        ctx->pc = 0u;
++        runtime->requestStop();
++    }
++
++    // Two calls that add nothing complete, one that finishes a picture, then the end of the movie.
++    void testMpegNoDataCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
++    {
++        gMpegNoDataArgumentsOk = gMpegNoDataArgumentsOk &&
++                                 ::getRegU32(ctx, 4) == kMpegNoDataHandle &&
++                                 Ps2FastRead32(rdram, ::getRegU32(ctx, 5)) == 1u &&
++                                 ::getRegU32(ctx, 6) == kMpegNoDataUser;
++        ++gMpegNoDataCalls;
++        if (gMpegNoDataCalls == 3u)
++        {
++            ps2_stubs::enqueueMpegDecodedFrameForTesting(kMpegNoDataHandle);
++        }
++        setRegU32(*ctx, 2, gMpegNoDataCalls <= 3u ? 1u : 0u);
++        ctx->pc = 0u;
++    }
++
+     void testRecordMpegStreamCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         if (!rdram || !ctx)
+@@ -834,6 +880,40 @@ void register_ps2_runtime_expansion_tests()
+                      "only the injected decoder frame should be counted as served");
+         });
+ 
++        tc.Run("sceMpegGetPicture asks the game for data until a picture is ready or the movie ends", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
++            ps2_stubs::resetMpegStubState();
++            runtime.registerFunction(kMpegNoDataMainPc, testMpegNoDataMain);
++            runtime.registerFunction(kMpegNoDataResumePc, testMpegNoDataResume);
++            runtime.registerFunction(kMpegNoDataCallbackPc, testMpegNoDataCallback);
++            gMpegNoDataResults.clear();
++            gMpegNoDataCalls = 0u;
++            gMpegNoDataArgumentsOk = true;
++
++            R5900Context addCtx{};
++            setRegU32(addCtx, 4, kMpegNoDataHandle);
++            setRegU32(addCtx, 5, 1u); // sceMpegCbNodata
++            setRegU32(addCtx, 6, kMpegNoDataCallbackPc);
++            setRegU32(addCtx, 7, kMpegNoDataUser);
++            ps2_stubs::sceMpegAddCallback(rdram.data(), &addCtx, &runtime);
++
++            R5900Context mainContext{};
++            mainContext.pc = kMpegNoDataMainPc;
++            EeScheduler &ee = runtime.eeScheduler();
++            ee.reset(rdram.data(), mainContext);
++            ee.run();
++
++            t.IsTrue(gMpegNoDataArgumentsOk, "the callback should receive the handle, its type and the user data");
++            t.Equals(gMpegNoDataCalls, 4u, "the callback should run until a picture is ready, then once more at the end");
++            t.Equals(gMpegNoDataResults.size(), static_cast<size_t>(2u), "both GetPicture calls should return");
++            t.Equals(gMpegNoDataResults.at(0), 0, "the first GetPicture should deliver the picture");
++            t.Equals(gMpegNoDataResults.at(1), -1, "GetPicture should fail when the game has no more data");
++            t.Equals(Ps2FastRead32(rdram.data(), kMpegNoDataHandle + 0x00u), 16u,
++                     "the delivered picture should publish its width");
++        });
++
+         tc.Run("sceSdRemote isolates voice transfers from block streaming state", [](TestCase &t)
+         {
+             std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
 diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
 index 4261bfa..b3d4b89 100644
 --- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
