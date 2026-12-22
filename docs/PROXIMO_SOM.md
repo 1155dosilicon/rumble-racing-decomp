@@ -11,6 +11,11 @@ decompilação antiga, que está pausada.
 - Medido a cada segundo, em ~65 s de cada pista (60 = velocidade real): pior segundo 57,7 na `True Grits` (antes 52) e 56,7 na largada da `Flip Out`; o resto em 59–60.
 - Sem reverb, sem vibração, vídeos `.FLM` pulados.
 
+## Ao retomar
+1. Perguntar ao usuário como ficou o som na `True Grits` (estrada com silos) e na `Flip Out` (galpão com ventiladores) depois da Correção #21. Os prints dele ficam em `uma pasta local`.
+2. Se ainda houver quedas: `medir.sh ritmo` e `medir.sh lento` (abaixo) na pista citada e atacar as funções quentes (ver "Desempenho").
+3. Se estiver bom, escolher com ele: reverb, vídeos `.FLM` ou as pendências menores.
+
 ## Som: como funciona
 - Jogo e driver trocam SREGs (`0x1E`/`0x1F`: endereço e tamanho do buffer) e depois comandos SIF `0` de 64 bytes, com confirmação (`+0x1C`: 2 = dados, 3 = confirmação; `+0x1D`: tipo; `+0x1E`: posição na fila).
 - Jogo → IOP: `sceSifSendCmd` (`Kernel/Stubs/SIF.cpp`) → `IopSubsystem::sendSifCommand` → fila no `iop_emulator.cpp` → `IopRpcBridge::deliverCommand`.
@@ -36,6 +41,11 @@ Diagnóstico (variáveis de ambiente):
 - Ainda não medido: outras pistas, 2 jogadores e uma corrida completa com muitos power-ups.
 - `PS2X_PERF_INTERVAL=1` mede a cada segundo: médias de 5 s escondem as quedas que se ouvem.
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
+
+## Como medir
+- `tools/teste_jogo/medir.sh ritmo [PISTA] [TRECHOS]`: vsyncs/s de cada segundo, memória e foto (9 trechos = ~65 s).
+- `tools/teste_jogo/medir.sh lento [PISTA]`: funções quentes só nos segundos abaixo de 58,5.
+- O piloto automático só acelera e vira de um lado para o outro; não cobre a pista toda, e o resultado varia um pouco entre corridas.
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
