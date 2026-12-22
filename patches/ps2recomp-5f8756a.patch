@@ -10,6 +10,36 @@ index 1d95b1f..ea348e4 100644
      src/lib/games_database.cpp
  )
  
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 43c1f73..72c0430 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -326,6 +326,16 @@ inline float ps2_cvt_s_w(int32_t value)
+     return value < 0 ? -truncated : truncated;
+ }
+ 
++// CVT.W.S truncates: the EE FPU only rounds toward zero, and compilers emit CVT.W.S for a C (int) cast.
++// A magnitude of 2^31 or more (exponent 255 included) saturates to 0x7FFFFFFF / 0x80000000.
++inline int32_t ps2_cvt_w_s(float value)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(value);
++    if ((bits & PS2_FLOAT_EXP_MASK) <= 0x4E800000u)
++        return static_cast<int32_t>(value);
++    return (bits & PS2_FLOAT_SIGN_MASK) != 0u ? INT32_MIN : INT32_MAX;
++}
++
+ enum class Ps2VecOp
+ {
+     Add,
+@@ -936,7 +946,7 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+ #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
+ #define FPU_CVT_S_W(a) ps2_cvt_s_w((int32_t)(a))
+ #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
+-#define FPU_CVT_W_S(a) ((int32_t)nearbyintf((float)(a)))
++#define FPU_CVT_W_S(a) ps2_cvt_w_s((float)(a))
+ #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
+ #define FPU_C_F_S(a, b) (0)
+ #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
 diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 index f7274a9..779f394 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
@@ -6974,4 +7004,40 @@ index 6974254..31a50b9 100644
 +    case 0x30: return &UpperOps::nop;
 +    default: return UpperOps::selectArithmetic<true>(special);
      }
+ }
+diff --git a/ps2xTest/src/ps2_float_semantics_tests.cpp b/ps2xTest/src/ps2_float_semantics_tests.cpp
+index ff76aef..1853ba7 100644
+--- a/ps2xTest/src/ps2_float_semantics_tests.cpp
++++ b/ps2xTest/src/ps2_float_semantics_tests.cpp
+@@ -250,5 +250,31 @@ void register_ps2_float_semantics_tests()
+                 t.Equals(bitsOf(FPU_CVT_S_W(static_cast<int32_t>(c.input))), c.result, message);
+             }
+         });
++
++        tc.Run("FPU CVT.W.S truncates and saturates", [](TestCase &t)
++        {
++            // Expected values follow from the EE FPU rules (round toward zero, no Inf/NaN).
++            const struct
++            {
++                uint32_t input;
++                uint32_t result;
++            } cases[] = {
++                {0x00000000u, 0x00000000u}, {0x80000000u, 0x00000000u}, {0x00000001u, 0x00000000u},
++                {0x3F000000u, 0x00000000u}, {0x3F7FFFFFu, 0x00000000u}, {0x3FC00000u, 0x00000001u},
++                {0x40200000u, 0x00000002u}, {0x40600000u, 0x00000003u}, {0xBF7FFFFFu, 0x00000000u},
++                {0xBFC00000u, 0xFFFFFFFFu}, {0xC0600000u, 0xFFFFFFFDu}, {0x4347C9FCu, 0x000000C7u},
++                {0x4EFFFFFFu, 0x7FFFFF80u}, {0xCEFFFFFFu, 0x80000080u}, {0x4F000000u, 0x7FFFFFFFu},
++                {0xCF000000u, 0x80000000u}, {0x7F800000u, 0x7FFFFFFFu}, {0xFF800000u, 0x80000000u},
++                {0x7FFFFFFFu, 0x7FFFFFFFu}, {0xFFFFFFFFu, 0x80000000u},
++            };
++            for (const auto &c : cases)
++            {
++                char message[96];
++                std::snprintf(message, sizeof(message), "cvt.w.s %08x", c.input);
++                float value;
++                std::memcpy(&value, &c.input, sizeof(value));
++                t.Equals(static_cast<uint32_t>(FPU_CVT_W_S(value)), c.result, message);
++            }
++        });
+     });
  }

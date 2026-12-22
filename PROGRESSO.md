@@ -8,7 +8,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Todas as 15 correções estão documentadas abaixo (#1 a #15).
   - Builds otimizados em `Release`, sem logs agressivos (`PS2X_ENABLE_RUNTIME_LOGS=OFF`, `PS2X_ENABLE_AGRESSIVE_LOGS=OFF`, sem `PS2_FUNCTION_LOG_TRACKER`).
 - **Desempenho medido (largada da `True Grits`, acelerando, vsyncs/s do `[vustats]`):**
-  - Antes: **~4 FPS** → VU1 novo (Correção #14): **~7,7 FPS** → VU1 + GS novos (Correção #15): **~12,6 FPS** → VU1 recompilado (Correção #16): **~34 vsyncs/s** (velocidade real do jogo = 60; medido com outro processo dividindo a CPU).
+  - Antes: **~4 FPS** → VU1 novo (Correção #14): **~7,7 FPS** → VU1 + GS novos (Correção #15): **~12,6 FPS** → VU1 recompilado (Correção #16): **~34 vsyncs/s** (velocidade real do jogo = 60; medido com outro processo dividindo a CPU). Com a física corrigida: 34–49 vsyncs/s dirigindo, conforme o trecho.
   - VU1: ~195 → **~32 ns por ciclo** em replay isolado; na corrida, `~4,2M` → **`~19,5M cycles/s`**.
   - VU1 agora: `vu1Busy=~40%` (inclui a entrega dos pacotes GIF, feita na mesma thread), `interpreted=0`; `gs-thread` ~36% ociosa.
 - **Comandos rápidos:**
@@ -22,6 +22,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `ps2xRuntime/include/runtime/ps2_vu1.h` e `ps2xRuntime/src/lib/vu/*` (Correções #13 e #14 + `[vustats]` sob `PS2X_GS_STATS=1`)
   - `ps2xRuntime/include/runtime/gs/{gs_cpu_backend,gs_texture_page_cache,ps2_gs_memory}.h` e `ps2xRuntime/src/lib/gs/{gs_cpu_backend,ps2_gs_memory}.cpp` (Correção #15)
   - `ps2xRuntime/include/runtime/ps2_vu1_recompiled.h` e `ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp` (Correção #16)
+  - `ps2xRuntime/include/ps2_runtime_macros.h` e `ps2xTest/src/ps2_float_semantics_tests.cpp` (Correção #17)
   - `ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp` (`sceCdCallback` + disparo de `SCECdFuncRead=1`)
   - `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` (`ctx->cop0_count = static_cast<uint32_t>(m_eeCycle)`)
   - `ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp` (EOF limpo em `sceMpegGetPicture` quando `!PS2X_HAS_FFMPEG`)
@@ -35,7 +36,7 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - `0x001B6100 -> -1`, `0x001AB860 -> 1`, `0x001ABA00 -> 0`, `0x001B6290 -> 0` (`AUDIO.IRX` SIF bypass)
   - `0x001B9420` (`stubSkipFmv`, `#if !PS2X_HAS_FFMPEG`)
 - **O que FALTA fazer (backlog):**
-  1. **Física — carro sem tração (bug confirmado):** na `True Grits`, com 12 s de prova, `Silver Streak` patina a `002 MPH` quase parado, e os rivais mal saem do lugar. Não é efeito do FPS: o tempo da prova avança ~1/60 s por vsync. Verificar também os carros vermelho/roxo sobrepostos na largada da `Tiberius`.
+  1. **Física:** tração corrigida (Correção #17). Ainda verificar os carros sobrepostos na largada (`Tiberius`): pode ter a mesma causa, mas essa pista não foi testada. Falta também uma corrida completa e outras pistas.
   2. **Desempenho 3D:** ~34 de 60 vsyncs/s na corrida. Próximo alvo: mover o processamento de pacotes GIF (hoje na thread EE) para a thread do GS. Outras pistas e corridas completas ainda não foram medidas.
   3. **Áudio real (`AUDIO.IRX`):** ponte SIF EE↔IOP bidirecional (`SIF.cpp` + `iop_rpc.cpp`) para remover os 4 bypasses temporários em `rumble_overrides.cpp`.
   4. **Vídeos (`.FLM`):** habilitar FFmpeg (MinGW) + resolver `guestMalloc` (que falhou no boot para `sceMpegCbNodata` e `sceGsExecLoadImage`) e remover `stubSkipFmv`.
@@ -210,6 +211,11 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - O runtime usa o código gerado só quando a memória do VU1 contém exatamente aquele programa e o PC é uma entrada conhecida; o resto continua no interpretador (`interpreted=` no `[vustats]` conta esses casos). `PS2X_VU1_INTERPRETER=1` força o interpretador.
   - Limitação: `status` e o `MAC` final não são mantidos, porque nenhum dos 2 programas os lê.
   - **Verificado:** 6.000 chamadas gravadas idênticas ao interpretador original (registradores, clip, ciclos, memória e pacotes GIF), de ~32 para ~1,3–3 ns por ciclo. No teste diferencial com dados aleatórios (inclusive Inf/NaN/denormais) a única divergência é a regra do `MADD`/`MSUB`: o código novo usa o produto já truncado para float e com denormal zerado; o interpretador decide underflow/overflow com o produto exato. Com essa regra igualada, zero diferenças. Com dados reais ela não apareceu.
+- **Correção #17 — Carro sem tração: `CVT.W.S` arredondava em vez de truncar (`ps2_runtime_macros.h`):**
+  - A FPU do EE só arredonda em direção a zero, e o compilador do jogo usa `cvt.w.s` para todo `(int)` em C. O macro usava `nearbyintf`.
+  - Em `0x00162670` (altura do chão), as conversões em `0x162774` (x) e `0x162788` (z) escolhiam a célula errada da grade em cerca de metade das consultas, e o jogo recebia "sem chão". Isolado por ponto de chamada: só essas duas já causam o bug, e sem elas ele some.
+  - Também corrige o `dt` da física em `0x164D48` (0,0175 → 0,016667; o jogo andava ~5% rápido).
+  - **Verificado no jogo (`True Grits`):** de `002 MPH` aos 14 s para `119 MPH`; os rivais largam e avançam normalmente no minimapa. Por mudar um macro, exige recompilar todo o `recomp/output`.
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).
