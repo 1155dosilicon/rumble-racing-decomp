@@ -18,9 +18,22 @@ endif()
 
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${RECOMP_OUT}/*.cpp")
 
+# Microprogramas VU1 recompilados a partir do ELF (saida na pasta de build, fora do git).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(VU1_GENERATOR "${CMAKE_CURRENT_SOURCE_DIR}/../tools/vu1_recompile.py")
+set(GAME_ELF "${CMAKE_CURRENT_SOURCE_DIR}/../disc/SLUS_201.74")
+set(VU1_PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/vu1_programs.cpp")
+add_custom_command(
+    OUTPUT "${VU1_PROGRAMS}"
+    COMMAND "${Python3_EXECUTABLE}" "${VU1_GENERATOR}" "${GAME_ELF}" "${VU1_PROGRAMS}"
+    DEPENDS "${VU1_GENERATOR}" "${GAME_ELF}"
+    VERBATIM
+)
+
 add_executable(rumble_recomp
     "${PS2RECOMP_ROOT}/ps2xRuntime/src/main.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/rumble_overrides.cpp"
+    "${VU1_PROGRAMS}"
     ${RECOMP_SOURCES}
 )
 
@@ -32,6 +45,10 @@ set_target_properties(rumble_recomp PROPERTIES
 
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/rumble_overrides.cpp" PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION TRUE
+)
+set_source_files_properties("${VU1_PROGRAMS}" PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION TRUE
+    COMPILE_OPTIONS "-O3"
 )
 
 # Keep giant pseudo-functions (data/VU microcode past 0x1D7BB8) isolated at -O0 so Clang doesn't stall.

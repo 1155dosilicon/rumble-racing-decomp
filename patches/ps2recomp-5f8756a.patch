@@ -1,3 +1,15 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 1d95b1f..ea348e4 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -395,6 +395,7 @@ add_library(ps2_runtime STATIC
+     src/lib/vu/ps2_vu1_core.cpp
+     src/lib/vu/ps2_vu1_upper.cpp
+     src/lib/vu/ps2_vu1_lower.cpp
++    src/lib/vu/ps2_vu1_recompiled.cpp
+     src/lib/games_database.cpp
+ )
+ 
 diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 index f7274a9..779f394 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
@@ -396,10 +408,10 @@ index b27b099..19bbf4c 100644
      // What TargetPixelOffset(psm) returns, for a format known at compile time, so the rasterizer's
      // per-pixel addressing inlines instead of going through a function pointer.
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
-index 67c8184..ffe8f09 100644
+index 67c8184..9afabb7 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
 +++ b/ps2xRuntime/include/runtime/ps2_vu1.h
-@@ -4,6 +4,14 @@
+@@ -4,9 +4,23 @@
  #include <array>
  #include <cstdint>
  
@@ -414,7 +426,25 @@ index 67c8184..ffe8f09 100644
  class GS;
  class PS2Memory;
  
-@@ -102,34 +110,69 @@ private:
++namespace VU1Recompiled
++{
++    struct Access;
++    struct Program;
++}
++
+ struct VU1State
+ {
+     float vf[32][4];
+@@ -63,6 +77,8 @@ public:
+     const VU1State &state() const { return m_state; }
+ 
+ private:
++    friend struct VU1Recompiled::Access;
++
+     enum Pipeline : uint8_t
+     {
+         PipelineNone = 0,
+@@ -102,34 +118,69 @@ private:
          bool reserved = false;
      };
  
@@ -425,7 +455,7 @@ index 67c8184..ffe8f09 100644
 +    struct LowerOps;
 +
 +    enum PairControl : uint16_t
-+    {
+     {
 +        PairReserved = 1u << 0,
 +        PairIBit = 1u << 1,
 +        PairEBit = 1u << 2,
@@ -447,7 +477,7 @@ index 67c8184..ffe8f09 100644
 +    // Pure function of the two instruction words, so a cached entry is valid
 +    // exactly while the words in VU code memory still match.
 +    struct alignas(64) DecodedInstructionPair
-     {
++    {
 +        ExecFn upperFn = nullptr;
 +        ExecFn lowerFn = nullptr;
          uint32_t lower = 0;
@@ -500,13 +530,16 @@ index 67c8184..ffe8f09 100644
      };
  
      struct ScalarPipelineEntry
-@@ -140,41 +183,15 @@ private:
+@@ -140,41 +191,15 @@ private:
          bool valid = false;
      };
  
 -    struct PendingStore
--    {
--        uint64_t readyCycle = 0;
++    // A register write issued so close to the cycle budget that it may still be
++    // in flight when the run stops, in which case it must stay invisible.
++    struct InFlightWrite
+     {
+         uint64_t readyCycle = 0;
 -        uint32_t address = 0;
 -        std::array<uint32_t, 4> words{};
 -        uint8_t laneMask = 0;
@@ -518,22 +551,19 @@ index 67c8184..ffe8f09 100644
 -        uint64_t readyCycle = 0;
 -        uint64_t sequence = 0;
 -        std::array<float, 4> value{};
--        uint8_t reg = 0;
++        uint32_t oldBits[4]{};
++        uint32_t newBits[4]{};
+         uint8_t reg = 0;
 -        uint8_t laneMask = 0;
 -        bool valid = false;
 -    };
 -
 -    struct PendingViWrite
-+    // A register write issued so close to the cycle budget that it may still be
-+    // in flight when the run stops, in which case it must stay invisible.
-+    struct InFlightWrite
-     {
-         uint64_t readyCycle = 0;
+-    {
+-        uint64_t readyCycle = 0;
 -        uint64_t sequence = 0;
 -        int32_t value = 0;
-+        uint32_t oldBits[4]{};
-+        uint32_t newBits[4]{};
-         uint8_t reg = 0;
+-        uint8_t reg = 0;
 -        bool valid = false;
 -    };
 -
@@ -548,7 +578,7 @@ index 67c8184..ffe8f09 100644
      };
  
      struct XgkickPipeline
-@@ -186,46 +203,38 @@ private:
+@@ -186,46 +211,42 @@ private:
          uint32_t copiedBytes = 0;
          uint32_t currentTagEnd = 0;
          uint32_t cycleCredit = 0;
@@ -605,13 +635,27 @@ index 67c8184..ffe8f09 100644
 +
 +    std::array<InFlightWrite, 16> m_inFlight{};
 +    uint32_t m_inFlightCount = 0;
++
++    // The recompiled program matching VU code memory, looked up once per code change.
++    const VU1Recompiled::Program *m_recompiled = nullptr;
++    uint64_t m_recompiledGeneration = UINT64_MAX;
  
      uint64_t m_cycle = 0;
 -    uint64_t m_nextWriteSequence = 0;
      uint64_t m_efuResourceReady = 0;
      uint32_t m_workingClip = 0;
      uint32_t m_currentUpperInstruction = 0;
-@@ -249,43 +258,46 @@ private:
+@@ -244,48 +265,56 @@ private:
+              uint8_t *vuData, uint32_t dataSize,
+              GS &gs, PS2Memory *memory, uint32_t maxCycles);
+ 
++    // Runs a statically recompiled program, if there is one for the current code
++    // and PC. True when it ran to its end.
++    bool runRecompiled(const uint8_t *vuCode, uint32_t codeSize, uint8_t *vuData, uint32_t dataSize,
++                       const PS2Memory *memory, uint32_t maxCycles);
++
+     InstructionUsage decodeUpperUsage(uint32_t upper) const;
+     InstructionUsage decodeLowerUsage(uint32_t lower) const;
      static void addVfRead(InstructionUsage &usage, uint8_t reg, uint8_t lanes);
      static void addVfWrite(InstructionUsage &usage, uint8_t reg, uint8_t lanes);
      static uint8_t vfReadLanes(const InstructionUsage &usage, uint8_t reg);
@@ -678,7 +722,7 @@ index 67c8184..ffe8f09 100644
  
      float normalizeOperand(float value) const;
      float normalizeResult(float value, uint32_t &laneFlags) const;
-@@ -293,7 +305,6 @@ private:
+@@ -293,7 +322,6 @@ private:
      int32_t readBranchVi(uint8_t reg) const;
      void recordViWriteForBranch(uint8_t reg, int32_t oldValue);
      void reportReservedInstruction(bool upper, uint32_t instruction);
@@ -686,6 +730,342 @@ index 67c8184..ffe8f09 100644
  };
  
  #endif
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1_recompiled.h b/ps2xRuntime/include/runtime/ps2_vu1_recompiled.h
+new file mode 100644
+index 0000000..3a9b1fe
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_vu1_recompiled.h
+@@ -0,0 +1,330 @@
++#ifndef PS2_VU1_RECOMPILED_H
++#define PS2_VU1_RECOMPILED_H
++
++#include "runtime/ps2_vu1.h"
++
++#include <bit>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <limits>
++#include <smmintrin.h>
++
++// Support code for statically recompiled VU1 microprograms. Generated programs
++// register themselves with the code image they were produced from; the
++// interpreter runs them whenever VU code memory holds that image and takes over
++// for anything they do not cover.
++//
++// Host FP setup inside a program: round toward zero, flush-to-zero and
++// denormals-are-zero, which matches the VU for everything except Inf/NaN bit
++// patterns. Those only enter through memory and integer moves, see finite().
++//
++// Not maintained, because no recompiled program reads them: status, and MAC
++// once a program has ended.
++namespace VU1Recompiled
++{
++    inline constexpr uint32_t kDataSize = 0x4000u;
++    inline constexpr uint32_t kDataMask = kDataSize - 1u;
++
++    struct Run
++    {
++        VU1Interpreter &vu;
++        uint8_t *data;
++        uint32_t maxCycles;
++        // The program stopped at a pair boundary with its pipelines drained; the interpreter must continue.
++        bool incomplete = false;
++    };
++
++    struct Program
++    {
++        const uint8_t *code;
++        uint32_t size;
++        // False when the current PC is not a known entry point; nothing has been touched then.
++        bool (*run)(Run &);
++    };
++
++    bool registerPrograms(const Program *programs, uint32_t count);
++
++    struct Access
++    {
++        static const Program *find(const uint8_t *vuCode, uint32_t codeSize);
++        static VU1State &state(VU1Interpreter &vu) { return vu.m_state; }
++        static uint64_t cycle(const VU1Interpreter &vu) { return vu.m_cycle; }
++        static void leave(VU1Interpreter &vu, uint64_t cycle, uint32_t clip, uint32_t workingClip);
++        static void beginTransfer(VU1Interpreter &vu, uint32_t qwordAddress, uint64_t cycle);
++        static bool progressTransfer(VU1Interpreter &vu, uint64_t cycle);
++        static void submit(VU1Interpreter &vu, uint32_t source, uint32_t bytes);
++    };
++
++    // PATH1 transfer in progress. The packet is normally left in VU memory and
++    // submitted from there once the transfer is over. Only a store into it before
++    // that needs the interpreter's qword-by-qword transfer.
++    class Kick
++    {
++    public:
++        explicit Kick(Run &run) : m_run(run) {}
++
++        void beforeStore(uint32_t address, uint64_t cycle)
++        {
++            if (((address - m_source) & kDataMask) < m_bytes) [[unlikely]]
++                overlap(cycle);
++        }
++
++        void start(uint32_t qwordAddress, uint64_t cycle);
++        // Cycles until PATH1 is free; the packet has been submitted on return.
++        uint32_t wait(uint64_t cycle);
++        // Leaves the transfer to the interpreter.
++        void handOver(uint64_t cycle)
++        {
++            if (m_bytes != 0u)
++                overlap(cycle);
++        }
++
++    private:
++        void overlap(uint64_t cycle);
++
++        Run &m_run;
++        uint32_t m_source = 0;
++        uint32_t m_bytes = 0; // 0 = idle
++        uint32_t m_qword = 0;
++        uint64_t m_start = 0;
++        uint64_t m_finish = 0;
++        bool m_exact = false;
++    };
++
++    class FpScope
++    {
++    public:
++        static constexpr uint32_t kFlags = 0x8040u; // FTZ | DAZ
++        FpScope() : m_saved(_mm_getcsr()) { _mm_setcsr(m_saved | kFlags | _MM_ROUND_TOWARD_ZERO); }
++        ~FpScope() { _mm_setcsr(m_saved); }
++        FpScope(const FpScope &) = delete;
++        FpScope &operator=(const FpScope &) = delete;
++
++    private:
++        uint32_t m_saved;
++    };
++
++    // ---- memory
++    inline uint32_t qaddr(int32_t qword) { return (static_cast<uint32_t>(qword) * 16u) & kDataMask; }
++    inline __m128 load(const uint8_t *data, uint32_t address)
++    {
++        return _mm_loadu_ps(reinterpret_cast<const float *>(data + address));
++    }
++    inline int32_t loadInt(const uint8_t *data, uint32_t address)
++    {
++        int16_t value;
++        std::memcpy(&value, data + address, sizeof(value));
++        return value;
++    }
++    template <int Lanes>
++    inline void store(uint8_t *data, uint32_t address, __m128 value)
++    {
++        float *const target = reinterpret_cast<float *>(data + address);
++        if constexpr (Lanes == 0xF)
++            _mm_storeu_ps(target, value);
++        else if constexpr (Lanes != 0)
++            _mm_storeu_ps(target, _mm_blend_ps(_mm_loadu_ps(target), value, Lanes));
++    }
++
++    // ---- values
++    inline __m128 finite(__m128 value)
++    {
++        const __m128i bits = _mm_min_epi32(_mm_castps_si128(value), _mm_set1_epi32(0x7F7FFFFF));
++        return _mm_castsi128_ps(_mm_min_epu32(bits, _mm_set1_epi32(static_cast<int>(0xFF7FFFFFu))));
++    }
++    inline float finite1(float value)
++    {
++        return _mm_cvtss_f32(finite(_mm_set_ss(value)));
++    }
++    template <int Component>
++    inline __m128 splat(__m128 value) { return _mm_shuffle_ps(value, value, Component * 0x55); }
++    template <int Component>
++    inline float lane(__m128 value) { return _mm_cvtss_f32(finite(splat<Component>(value))); }
++
++    // ---- FMAC
++    inline __m128 crossLeft(__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 0, 2, 1)); }
++    inline __m128 crossRight(__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 1, 0, 2)); }
++    inline __m128 clearW(__m128 v) { return _mm_blend_ps(v, _mm_setzero_ps(), 0x8); }
++
++    inline __m128 add(__m128 a, __m128 b) { return _mm_add_ps(a, b); }
++    inline __m128 sub(__m128 a, __m128 b) { return _mm_sub_ps(a, b); }
++    inline __m128 mul(__m128 a, __m128 b) { return _mm_mul_ps(a, b); }
++    inline __m128 madd(__m128 acc, __m128 a, __m128 b) { return _mm_add_ps(acc, _mm_mul_ps(a, b)); }
++    inline __m128 msub(__m128 acc, __m128 a, __m128 b) { return _mm_sub_ps(acc, _mm_mul_ps(a, b)); }
++    inline __m128 opmula(__m128 a, __m128 b) { return clearW(_mm_mul_ps(crossLeft(a), crossRight(b))); }
++    inline __m128 opmsub(__m128 acc, __m128 a, __m128 b)
++    {
++        return clearW(_mm_sub_ps(acc, _mm_mul_ps(crossLeft(a), crossRight(b))));
++    }
++
++    // MAC flags follow the exact result, evaluated in double precision.
++    struct Wide
++    {
++        __m128d lo;
++        __m128d hi;
++    };
++    inline Wide widen(__m128 v) { return {_mm_cvtps_pd(v), _mm_cvtps_pd(_mm_movehl_ps(v, v))}; }
++    inline Wide operator+(Wide a, Wide b) { return {_mm_add_pd(a.lo, b.lo), _mm_add_pd(a.hi, b.hi)}; }
++    inline Wide operator-(Wide a, Wide b) { return {_mm_sub_pd(a.lo, b.lo), _mm_sub_pd(a.hi, b.hi)}; }
++    inline Wide operator*(Wide a, Wide b) { return {_mm_mul_pd(a.lo, b.lo), _mm_mul_pd(a.hi, b.hi)}; }
++
++    template <int Dest>
++    inline uint32_t macFlags(Wide exact)
++    {
++        const __m128d signBit = _mm_set1_pd(-0.0);
++        const __m128d lo = _mm_andnot_pd(signBit, exact.lo);
++        const __m128d hi = _mm_andnot_pd(signBit, exact.hi);
++        const auto mask = [](__m128d a, __m128d b) -> uint32_t
++        {
++            // Component order (bit 0 = x) reversed into lane order (bit 3 = x).
++            const uint32_t m = static_cast<uint32_t>(_mm_movemask_pd(a) | (_mm_movemask_pd(b) << 2));
++            return (((m & 1u) << 3) | ((m & 2u) << 1) | ((m & 4u) >> 1) | ((m & 8u) >> 3)) & Dest;
++        };
++        const __m128d minimum = _mm_set1_pd(0x1p-126);
++        const __m128d maximum = _mm_set1_pd(0x1.fffffep+127);
++        const __m128d none = _mm_setzero_pd();
++        const uint32_t below = mask(_mm_cmplt_pd(lo, minimum), _mm_cmplt_pd(hi, minimum));
++        const uint32_t zero = mask(_mm_cmpeq_pd(lo, none), _mm_cmpeq_pd(hi, none));
++        const uint32_t above = mask(_mm_cmpgt_pd(lo, maximum), _mm_cmpgt_pd(hi, maximum));
++        return below | (mask(exact.lo, exact.hi) << 4) | ((below & ~zero) << 8) | (above << 12);
++    }
++    template <int Dest>
++    inline uint32_t mac_add(__m128 a, __m128 b) { return macFlags<Dest>(widen(a) + widen(b)); }
++    template <int Dest>
++    inline uint32_t mac_sub(__m128 a, __m128 b) { return macFlags<Dest>(widen(a) - widen(b)); }
++    template <int Dest>
++    inline uint32_t mac_mul(__m128 a, __m128 b) { return macFlags<Dest>(widen(a) * widen(b)); }
++    template <int Dest>
++    inline uint32_t mac_madd(__m128 acc, __m128 a, __m128 b) { return macFlags<Dest>(widen(acc) + widen(a) * widen(b)); }
++    template <int Dest>
++    inline uint32_t mac_msub(__m128 acc, __m128 a, __m128 b) { return macFlags<Dest>(widen(acc) - widen(a) * widen(b)); }
++    template <int Dest>
++    inline uint32_t mac_opmula(__m128 a, __m128 b)
++    {
++        Wide exact = widen(crossLeft(a)) * widen(crossRight(b));
++        exact.hi = _mm_blend_pd(exact.hi, _mm_setzero_pd(), 0x2);
++        return macFlags<Dest>(exact);
++    }
++    template <int Dest>
++    inline uint32_t mac_opmsub(__m128 acc, __m128 a, __m128 b)
++    {
++        Wide exact = widen(acc) - widen(crossLeft(a)) * widen(crossRight(b));
++        exact.hi = _mm_blend_pd(exact.hi, _mm_setzero_pd(), 0x2);
++        return macFlags<Dest>(exact);
++    }
++
++    // ---- conversions and clipping
++    template <int Fraction>
++    inline __m128 itof(__m128 value)
++    {
++        const __m128 result = _mm_cvtepi32_ps(_mm_castps_si128(value));
++        if constexpr (Fraction == 0)
++            return result;
++        else
++            return _mm_mul_ps(result, _mm_set1_ps(1.0f / static_cast<float>(1u << Fraction)));
++    }
++    template <int Fraction>
++    inline __m128 ftoi(__m128 value)
++    {
++        if constexpr (Fraction != 0)
++            value = _mm_mul_ps(value, _mm_set1_ps(static_cast<float>(1u << Fraction)));
++        const __m128i overflow = _mm_castps_si128(_mm_cmpge_ps(value, _mm_set1_ps(2147483648.0f)));
++        return _mm_castsi128_ps(_mm_xor_si128(_mm_cvttps_epi32(value), overflow));
++    }
++    inline uint32_t clipFlags(__m128 fs, __m128 ft)
++    {
++        const __m128i magnitude = _mm_and_si128(_mm_shuffle_epi32(_mm_castps_si128(ft), 0xFF), _mm_set1_epi32(0x7FFFFFFF));
++        const __m128i limit = _mm_max_epi32(magnitude, _mm_set1_epi32(0x007FFFFF));
++        const __m128i value = _mm_castps_si128(fs);
++        const __m128i above = _mm_cmpgt_epi32(value, limit);
++        const __m128i below = _mm_cmpgt_epi32(_mm_xor_si128(value, _mm_set1_epi32(static_cast<int>(0x80000000u))), limit);
++        const int xy = _mm_movemask_ps(_mm_castsi128_ps(_mm_unpacklo_epi32(above, below)));
++        const int zw = _mm_movemask_ps(_mm_castsi128_ps(_mm_unpackhi_epi32(above, below)));
++        return static_cast<uint32_t>(xy | ((zw & 3) << 4));
++    }
++
++    // ---- FDIV and EFU
++    inline float root(float value) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(value))); }
++    inline float saturated(float sign) { return std::copysign(std::numeric_limits<float>::max(), sign); }
++    inline float vdiv(float num, float den)
++    {
++        if (den == 0.0f) [[unlikely]]
++            return std::signbit(num) != std::signbit(den) ? saturated(-1.0f) : saturated(1.0f);
++        return finite1(num / den);
++    }
++    inline float vsqrt(float value) { return root(std::fabs(value)); }
++    inline float vrsqrt(float num, float value)
++    {
++        const float den = root(std::fabs(value));
++        return den != 0.0f ? finite1(num / den) : saturated(num);
++    }
++    inline float lengthSquared(__m128 v)
++    {
++        const __m128 f = finite(v);
++        const __m128 s = _mm_mul_ps(f, f);
++        return _mm_cvtss_f32(_mm_add_ss(_mm_add_ss(s, _mm_shuffle_ps(s, s, 0x55)), _mm_movehl_ps(s, s)));
++    }
++    inline float esadd(__m128 v) { return finite1(lengthSquared(v)); }
++    inline float eleng(__m128 v) { return finite1(root(lengthSquared(v))); }
++    inline float erleng(__m128 v)
++    {
++        const float length = root(lengthSquared(v));
++        return finite1(length != 0.0f ? 1.0f / length : length);
++    }
++    inline float esqrt(float value) { return value >= 0.0f ? root(value) : value; }
++    inline float ersqrt(float value)
++    {
++        if (!(value >= 0.0f))
++            return value;
++        const float result = root(value);
++        return finite1(result != 0.0f ? 1.0f / result : result);
++    }
++    inline float ercpr(float value) { return finite1(value != 0.0f ? 1.0f / value : value); }
++}
++
++#define VU1_RECOMPILED_ENTER(r)                                                                        \
++    VU1State &S = VU1Recompiled::Access::state((r).vu);                                                \
++    uint8_t *const D = (r).data;                                                                       \
++    uint64_t cy = VU1Recompiled::Access::cycle((r).vu);                                                \
++    const uint64_t limit = cy + (r).maxCycles;                                                         \
++    uint32_t x_pc = S.pc, jt = 0;                                                                      \
++    const uint32_t top = S.top, itop = S.itop;                                                         \
++    bool tk = false;                                                                                   \
++    int32_t bk = 0;                                                                                    \
++    const __m128 v0 = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);                                             \
++    PS2_VU_FOR_EACH_VF(PS2_VU_LOAD_VF)                                                                 \
++    PS2_VU_FOR_EACH_VI(PS2_VU_LOAD_VI)                                                                 \
++    __m128 acc = _mm_loadu_ps(S.acc);                                                                  \
++    float q = S.q, qn = 0.0f, p = S.p, p0 = 0.0f, p1 = 0.0f, i = S.i;                                  \
++    uint32_t mac = S.mac, mac0 = 0, mac1 = 0, mac2 = 0, mac3 = 0, mac4 = 0;                            \
++    uint32_t clip = S.clip, wc = S.clip, clip0 = 0, clip1 = 0, clip2 = 0, clip3 = 0, clip4 = 0;        \
++    const VU1Recompiled::FpScope fpScope;                                                              \
++    VU1Recompiled::Kick k(r);                                                                          \
++    (void)bk, (void)jt, (void)tk, (void)top, (void)itop, (void)qn, (void)p0, (void)p1, (void)limit;    \
++    (void)mac, (void)mac0, (void)mac1, (void)mac2, (void)mac3, (void)mac4;                             \
++    (void)clip0, (void)clip1, (void)clip2, (void)clip3, (void)clip4;
++
++#define VU1_RECOMPILED_LEAVE(r)                                                                        \
++    if ((r).incomplete)                                                                                \
++        k.handOver(cy);                                                                                \
++    else                                                                                               \
++        cy += k.wait(cy);                                                                              \
++    S.pc = x_pc;                                                                                       \
++    PS2_VU_FOR_EACH_VF(PS2_VU_STORE_VF)                                                                \
++    PS2_VU_FOR_EACH_VI(PS2_VU_STORE_VI)                                                                \
++    _mm_storeu_ps(S.acc, acc);                                                                         \
++    S.q = q, S.p = p, S.i = i;                                                                         \
++    VU1Recompiled::Access::leave((r).vu, cy, clip, wc);
++
++#define PS2_VU_LOAD_VF(n) __m128 v##n = _mm_loadu_ps(S.vf[n]);
++#define PS2_VU_STORE_VF(n) _mm_storeu_ps(S.vf[n], v##n);
++#define PS2_VU_LOAD_VI(n) int32_t i##n = S.vi[n];
++#define PS2_VU_STORE_VI(n) S.vi[n] = i##n;
++#define PS2_VU_FOR_EACH_VI(X) \
++    X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15)
++#define PS2_VU_FOR_EACH_VF(X)                                                                          \
++    PS2_VU_FOR_EACH_VI(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(24) X(25) X(26) X(27) X(28) \
++        X(29) X(30) X(31)
++
++#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 index bb22474..a19e2c2 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
@@ -3892,7 +4272,7 @@ index 8590f14..fb02530 100644
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 67d8544..677ea12 100644
+index 67d8544..896b1d4 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -5,7 +5,9 @@
@@ -4869,10 +5249,11 @@ index 67d8544..677ea12 100644
  }
  
  void VU1Interpreter::reportReservedInstruction(bool upper, uint32_t instruction)
-@@ -1635,162 +1324,167 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1635,162 +1324,169 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
+-    while (m_cycle < budgetEnd && !m_stopRequested)
 +    static const bool s_vuStatsEnabled = []()
 +    {
 +        const char *value = std::getenv("PS2X_GS_STATS");
@@ -4883,8 +5264,10 @@ index 67d8544..677ea12 100644
 +    const uint64_t statsStartCycle = m_cycle;
 +    rebaseReadyCycles();
 +    restoreInFlightWrites();
++    programEnded = runRecompiled(vuCode, codeSize, vuData, dataSize, memory, maxCycles);
++    const bool recompiled = programEnded;
 +    DecodedInstructionPair unaligned;
-     while (m_cycle < budgetEnd && !m_stopRequested)
++    while (!programEnded && m_cycle < budgetEnd && !m_stopRequested)
      {
 -        commitReadyPipelines();
 -        if (m_state.pc + 8u > codeSize)
@@ -5154,7 +5537,7 @@ index 67d8544..677ea12 100644
                  m_state.branchPending = false;
              }
              else
-@@ -1798,49 +1492,92 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1798,49 +1494,95 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                  --m_state.branchDelay;
              }
          }
@@ -5247,10 +5630,12 @@ index 67d8544..677ea12 100644
 +        static uint64_t s_pairs = 0u;
 +        static uint64_t s_cycles = 0u;
 +        static uint64_t s_budgetHits = 0u;
++        static uint64_t s_interpreted = 0u;
 +        static uint64_t s_busyNs = 0u;
 +        static auto s_windowStart = std::chrono::steady_clock::now();
 +        const auto now = std::chrono::steady_clock::now();
 +        ++s_calls;
++        s_interpreted += m_unit == Unit::VU1 && !recompiled ? 1u : 0u;
 +        s_pairs += statsPairs;
 +        s_cycles += (m_cycle - statsStartCycle);
 +        if (!programEnded && !m_stopRequested && m_cycle >= budgetEnd)
@@ -5261,14 +5646,15 @@ index 67d8544..677ea12 100644
 +        {
 +            const double secs = static_cast<double>(elapsedNs) * 1e-9;
 +            std::fprintf(stderr,
-+                         "[vustats] calls/s=%.1f pairs/s=%.0f cycles/s=%.0f budgetHits=%llu vu1Busy=%.1f%% vsync=%llu\n",
++                         "[vustats] calls/s=%.1f pairs/s=%.0f cycles/s=%.0f interpreted=%llu budgetHits=%llu vu1Busy=%.1f%% vsync=%llu\n",
 +                         static_cast<double>(s_calls) / secs,
 +                         static_cast<double>(s_pairs) / secs,
 +                         static_cast<double>(s_cycles) / secs,
++                         static_cast<unsigned long long>(s_interpreted),
 +                         static_cast<unsigned long long>(s_budgetHits),
 +                         100.0 * static_cast<double>(s_busyNs) / static_cast<double>(elapsedNs),
 +                         static_cast<unsigned long long>(memory ? memory->gs().vsyncTick.load(std::memory_order_relaxed) : 0u));
-+            s_calls = s_pairs = s_cycles = s_budgetHits = s_busyNs = 0u;
++            s_calls = s_pairs = s_cycles = s_interpreted = s_budgetHits = s_busyNs = 0u;
 +            s_windowStart = now;
 +        }
 +    }
@@ -5575,6 +5961,185 @@ index b7be38a..b5be1ff 100644
 +    case 0x3C: return &LowerOps::mtir;
 +    default: return &LowerOps::generic;
 +    }
++}
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp
+new file mode 100644
+index 0000000..ed4b613
+--- /dev/null
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_recompiled.cpp
+@@ -0,0 +1,173 @@
++#include "runtime/ps2_vu1_recompiled.h"
++#include "runtime/gs/ps2_gif_arbiter.h"
++#include "runtime/gs/gs_frontend.h"
++#include "runtime/ps2_memory.h"
++
++#include <cstdlib>
++#include <vector>
++
++namespace VU1Recompiled
++{
++    namespace
++    {
++        // Function-local so registration from static initializers is safe in any order.
++        std::vector<Program> &programs()
++        {
++            static std::vector<Program> list;
++            return list;
++        }
++    }
++
++    bool registerPrograms(const Program *list, uint32_t count)
++    {
++        programs().insert(programs().end(), list, list + count);
++        return true;
++    }
++
++    const Program *Access::find(const uint8_t *vuCode, uint32_t codeSize)
++    {
++        // Uploads can overlay each other, so prefer the longest image that matches.
++        const Program *best = nullptr;
++        for (const Program &program : programs())
++        {
++            if (program.size <= codeSize && (!best || program.size > best->size) &&
++                std::memcmp(vuCode, program.code, program.size) == 0)
++            {
++                best = &program;
++            }
++        }
++        return best;
++    }
++
++    void Access::leave(VU1Interpreter &vu, uint64_t cycle, uint32_t clip, uint32_t workingClip)
++    {
++        vu.m_cycle = cycle;
++        vu.m_state.cycles = cycle;
++        vu.m_state.clip = clip;
++        vu.m_workingClip = workingClip;
++        vu.m_efuResourceReady = 0;
++        vu.m_viBranchBackupValid = false;
++    }
++
++    void Access::beginTransfer(VU1Interpreter &vu, uint32_t qwordAddress, uint64_t cycle)
++    {
++        vu.m_cycle = cycle;
++        vu.startXgkick(qwordAddress);
++    }
++
++    bool Access::progressTransfer(VU1Interpreter &vu, uint64_t cycle)
++    {
++        const uint32_t csr = _mm_getcsr();
++        _mm_setcsr(csr & ~FpScope::kFlags);
++        vu.m_cycle = cycle;
++        if (vu.m_xgkick.active)
++            vu.progressXgkick();
++        _mm_setcsr(csr);
++        return vu.m_xgkick.active;
++    }
++
++    void Access::submit(VU1Interpreter &vu, uint32_t source, uint32_t bytes)
++    {
++        const uint32_t csr = _mm_getcsr();
++        _mm_setcsr(csr & ~FpScope::kFlags);
++        const uint8_t *packet = vu.m_activeVuData + source;
++        if (source + bytes > kDataSize)
++        {
++            const uint32_t head = kDataSize - source;
++            std::memcpy(vu.m_xgkick.packet.data(), packet, head);
++            std::memcpy(vu.m_xgkick.packet.data() + head, vu.m_activeVuData, bytes - head);
++            packet = vu.m_xgkick.packet.data();
++        }
++        if (vu.m_activeMemory)
++            vu.m_activeMemory->submitGifPacket(GifPathId::Path1, packet, bytes);
++        else if (vu.m_activeGs)
++            vu.m_activeGs->processGIFPacket(packet, bytes);
++        _mm_setcsr(csr);
++    }
++
++    void Kick::start(uint32_t qwordAddress, uint64_t cycle)
++    {
++        m_qword = qwordAddress;
++        m_source = (qwordAddress * 16u) & kDataMask;
++        m_start = cycle;
++        m_exact = false;
++
++        uint32_t bytes = 0;
++        for (bool last = false; !last;)
++        {
++            uint64_t tag;
++            std::memcpy(&tag, m_run.data + ((m_source + bytes) & kDataMask), sizeof(tag));
++            const uint32_t nloop = static_cast<uint32_t>(tag & 0x7FFFu);
++            const uint32_t format = static_cast<uint32_t>(tag >> 58) & 3u;
++            const uint32_t nreg = (static_cast<uint32_t>(tag >> 60) + 15u) % 16u + 1u;
++            last = ((tag >> 15) & 1u) != 0u;
++            bytes += 16u + (format == 0u ? nloop * nreg * 16u : format == 1u ? ((nloop * nreg + 1u) & ~1u) * 8u
++                                                                            : nloop * 16u);
++            if (bytes > kDataSize)
++            {
++                // Longer than VU memory, or not a packet at all: follow it qword by qword.
++                m_bytes = kDataSize;
++                overlap(cycle);
++                return;
++            }
++        }
++        m_bytes = bytes;
++        // One qword every two cycles, the issue cycle included.
++        m_finish = cycle + bytes / 8u - 1u;
++    }
++
++    void Kick::overlap(uint64_t cycle)
++    {
++        if (!m_exact)
++        {
++            m_exact = true;
++            Access::beginTransfer(m_run.vu, m_qword, m_start);
++        }
++        if (!Access::progressTransfer(m_run.vu, cycle))
++            m_bytes = 0u;
++    }
++
++    uint32_t Kick::wait(uint64_t cycle)
++    {
++        if (m_bytes == 0u)
++            return 0u;
++        uint64_t end = cycle;
++        if (m_exact)
++        {
++            while (Access::progressTransfer(m_run.vu, end))
++                ++end;
++        }
++        else
++        {
++            end = std::max(cycle, m_finish);
++            Access::submit(m_run.vu, m_source, m_bytes);
++        }
++        m_bytes = 0u;
++        return static_cast<uint32_t>(end - cycle);
++    }
++}
++
++bool VU1Interpreter::runRecompiled(const uint8_t *vuCode, uint32_t codeSize, uint8_t *vuData, uint32_t dataSize,
++                                   const PS2Memory *memory, uint32_t maxCycles)
++{
++    static const bool s_enabled = std::getenv("PS2X_VU1_INTERPRETER") == nullptr;
++    if (!s_enabled || m_unit != Unit::VU1 || !memory || vuCode != memory->getVU1Code() ||
++        dataSize != VU1Recompiled::kDataSize)
++        return false;
++
++    const uint64_t generation = memory->getVU1CodeGeneration();
++    if (generation != m_recompiledGeneration)
++    {
++        m_recompiled = VU1Recompiled::Access::find(vuCode, codeSize);
++        m_recompiledGeneration = generation;
++    }
++
++    // Programs start with drained pipelines, which is how every finished run leaves them.
++    if (!m_recompiled || m_stopRequested || m_state.branchPending || m_state.ebit || m_state.haltAfterDelaySlot ||
++        m_flagHead != m_flagTail || m_fdiv.valid || m_efuCount != 0u || m_xgkick.active || m_inFlightCount != 0u ||
++        m_viBranchBackupValid)
++        return false;
++
++    VU1Recompiled::Run run{*this, vuData, maxCycles};
++    return m_recompiled->run(run) && !run.incomplete;
 +}
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp
 index 6974254..31a50b9 100644
