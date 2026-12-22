@@ -246,6 +246,11 @@ Base técnica: **PS2Recomp** (commit `5f8756a`) compilado no Windows x86_64 com 
   - Interrupções do IOP (DMA, CDVD, SIF, timer, vblank) não entram mais umas dentro das outras, nem em trechos com `CpuSuspendIntr`. Antes isso ocorria raramente; foi visto em uma corrida com nitro. Teste novo em `iop_emulator_tests.cpp`.
   - Vigia: se o jogo para de desenhar por 4 s, grava `travamento.txt`, `travamento_ram.bin` e `travamento_iop.bin`.
   - `tools/teste_jogo/piloto.py` corre de verdade pela linha da IA. Os números das Correções #20 e #21 vieram de um carro quase parado e não representam uma corrida.
+- **Correção #23 — Seções críticas do jogo respeitadas (`EeScheduler.cpp`):**
+  - Motivo: procurando a causa do travamento da `Flip Out`. **Continua sem causa provada.**
+  - Tratadores (SIF, alarme, vblank, RPC) agora esperam o `ei` quando o jogo está em `di`, e a troca de thread só acontece quando o tratador termina, como no PS2.
+  - Dois testes novos, que falham sem a correção. `ps2x_tests`: 551/556 (as mesmas 5 falhas conhecidas).
+  - `held_irqs` na linha `[perf]` conta quantos tratadores esperaram; ficou em 0 nas corridas de teste, então o defeito é raro ou não ocorre nelas.
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.
 - **Próximos passos:**
   1. Decidir prioridade: (a) otimização curta de VU1/GS CPU (~3 → ~6–9 FPS), (b) backend GPU (OpenGL/Vulkan) + fast-path/JIT de VU1 para 30–60 FPS, (c) investigar física/sobreposição dos carros, (d) ponte SIF de `AUDIO.IRX` (som) ou FFmpeg (vídeos).

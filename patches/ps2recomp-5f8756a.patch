@@ -974,6 +974,28 @@ index 43c1f73..72c0430 100644
  #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
  #define FPU_C_F_S(a, b) (0)
  #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index cfacd16..0c5750f 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -321,6 +321,8 @@ public:
+     int setAlarm(uint16_t ticks, uint32_t handler, uint32_t argument, uint32_t gp, uint32_t sp);
+     int cancelAlarm(int id);
+     void queueInvocation(GuestInvocation invocation);
++    // Handlers that became due inside a DI/EI section and had to wait for its end.
++    [[nodiscard]] uint64_t heldInvocations() const noexcept { return m_heldInvocations.load(std::memory_order_relaxed); }
+     [[noreturn]] void invokeCurrent(GuestInvocation invocation);
+     [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
+     [[nodiscard]] bool hasInvocation(GuestInvocationKind kind, uint64_t tag) const;
+@@ -431,6 +433,8 @@ private:
+     bool m_rescheduleRequested = false;
+     bool m_timeSliceExpired = false;
+     bool m_insideInterrupt = false;
++    std::atomic<uint64_t> m_heldInvocations{0u};
++    uint64_t m_lastHeldSequence = 0u;
+     uint32_t m_pendingEeTimerInterrupts = 0;
+     uint64_t m_eeCycle = 0;
+     uint64_t m_iopPendingEeCycles = 0;
 diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
 index 3f00d01..4d271e2 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_backend.h
@@ -2317,10 +2339,109 @@ index 0000000..3a9b1fe
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..a19e2c2 100644
+index bb22474..5283779 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -409,6 +409,10 @@ void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
+@@ -12,6 +12,33 @@
+ 
+ namespace
+ {
++    constexpr uint32_t kStatusEie = 0x10000u; // COP0 Status.EIE, the bit DI and EI control
++
++    bool interruptsEnabled(const R5900Context &context) noexcept
++    {
++        return (context.cop0_status & kStatusEie) != 0u;
++    }
++
++    // Handlers the console runs at interrupt level. The other kinds stand in for code of the thread itself.
++    bool runsInInterrupt(const GuestThread &thread) noexcept
++    {
++        if (thread.invocations.empty())
++        {
++            return false;
++        }
++        switch (thread.invocations.back().kind)
++        {
++        case GuestInvocationKind::Interrupt:
++        case GuestInvocationKind::Alarm:
++        case GuestInvocationKind::GsCallback:
++        case GuestInvocationKind::RpcCallback:
++        case GuestInvocationKind::SifCommand:
++            return true;
++        default:
++            return false;
++        }
++    }
++
+     constexpr int KE_OK = 0;
+     constexpr int KE_ERROR = -1;
+     constexpr int KE_ILLEGAL_PRIORITY = -403;
+@@ -126,6 +153,8 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+     }
+     m_eventSequence = 0;
+     m_invocationSequence = 0;
++    m_heldInvocations.store(0u, std::memory_order_relaxed);
++    m_lastHeldSequence = 0u;
+     m_vsyncTick = 0;
+     m_vsyncFlagAddress = 0;
+     m_vsyncTickAddress = 0;
+@@ -261,7 +290,19 @@ void EeScheduler::run()
+             continue;
+         }
+ 
+-        if (!m_pendingInvocations.empty() && running->invocations.empty())
++        // DI keeps every handler out until EI, exactly as on the console. The game's heap and message queues
++        // rely on it: their interrupt handlers use the same tables as the code between DI and EI.
++        const bool heldByGuest = !interruptsEnabled(context);
++        if (heldByGuest && !m_pendingInvocations.empty() && running->invocations.empty())
++        {
++            const uint64_t newest = m_pendingInvocations.back().sequence;
++            if (newest > m_lastHeldSequence)
++            {
++                m_lastHeldSequence = newest;
++                m_heldInvocations.fetch_add(1u, std::memory_order_relaxed);
++            }
++        }
++        else if (!m_pendingInvocations.empty() && running->invocations.empty())
+         {
+             GuestInvocation invocation = std::move(m_pendingInvocations.front());
+             m_pendingInvocations.pop_front();
+@@ -299,9 +340,15 @@ void EeScheduler::run()
+             continue;
+         }
+ 
++        if (heldByGuest && (!m_pendingInvocations.empty() || m_rescheduleRequested))
++        {
++            // Nothing announces EI, so come back at every checkpoint until the critical section ends.
++            m_checkpointPending.store(true, std::memory_order_release);
++        }
++
+         try
+         {
+-            m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
++            m_insideInterrupt = runsInInterrupt(*running);
+             m_guestExecuting.store(true, std::memory_order_release);
+             function(m_rdram, &context, &m_runtime);
+             m_guestExecuting.store(false, std::memory_order_release);
+@@ -319,17 +366,6 @@ void EeScheduler::run()
+             publishSnapshot();
+             throw;
+         }
+-
+-        processPendingEvents();
+-        if (m_rescheduleRequested && m_currentThreadId != 0)
+-        {
+-            GuestThread *preempted = currentThread();
+-            assert(preempted != nullptr);
+-            enqueueReady(*preempted, !m_timeSliceExpired);
+-            m_currentThreadId = 0;
+-            m_rescheduleRequested = false;
+-            m_timeSliceExpired = false;
+-        }
+     }
+ 
+     m_guestExecuting.store(false, std::memory_order_release);
+@@ -409,6 +445,10 @@ void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
  {
      const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
      m_eeCycle += elapsed;
@@ -2331,6 +2452,19 @@ index bb22474..a19e2c2 100644
      m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(elapsed);
      m_iopPendingEeCycles += elapsed;
      if (m_pendingEeTimerInterrupts != 0u)
+@@ -1765,6 +1805,12 @@ void EeScheduler::applyPendingPreemption()
+     }
+     GuestThread *self = currentThread();
+     assert(self != nullptr);
++    // The EE kernel only switches threads once the handlers are done and interrupts are on again. The request
++    // stays set: the end of the handler, or the checkpoints kept pending by run() until EI, bring us back here.
++    if (runsInInterrupt(*self) || !interruptsEnabled(self->activeContext()))
++    {
++        return;
++    }
+     enqueueReady(*self, !m_timeSliceExpired);
+     m_currentThreadId = 0;
+     m_rescheduleRequested = false;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 index f6f3e41..65269a5 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
@@ -6862,7 +6996,7 @@ index 8590f14..fb02530 100644
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..fe2135e 100644
+index e60e0ba..b002b6d 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -94,7 +94,7 @@ namespace
@@ -6946,7 +7080,7 @@ index e60e0ba..fe2135e 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -412,7 +477,14 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -412,13 +477,20 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              ++s_hostFrames;
              const auto now = std::chrono::steady_clock::now();
              const double elapsed = std::chrono::duration<double>(now - s_lastReport).count();
@@ -6962,7 +7096,24 @@ index e60e0ba..fe2135e 100644
              {
                  const uint64_t underruns = spu2AudioUnderruns();
                  const uint64_t audioDrops = spu2AudioLatencyDroppedFrames();
-@@ -704,6 +776,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
+                 const uint64_t pushed = spu2AudioPushedFrames();
+                 std::fprintf(stderr,
+-                             "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu\n",
++                             "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu held_irqs=%llu\n",
+                              static_cast<unsigned long long>(currentTick),
+                              static_cast<double>(currentTick - s_lastTick) / elapsed,
+                              static_cast<double>(s_hostFrames) / elapsed,
+@@ -428,7 +500,8 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+                              s_lastBlackSourceFbp,
+                              static_cast<double>(pushed - s_lastPushed) / elapsed,
+                              static_cast<unsigned long long>(underruns - s_lastUnderruns),
+-                             static_cast<unsigned long long>(audioDrops - s_lastAudioDrops));
++                             static_cast<unsigned long long>(audioDrops - s_lastAudioDrops),
++                             static_cast<unsigned long long>(rt->eeScheduler().heldInvocations()));
+                 s_lastReport = now;
+                 s_lastTick = currentTick;
+                 s_hostFrames = 0u;
+@@ -704,6 +777,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
      return m_iopSubsystem->debugSnapshot();
  }
  
@@ -6974,7 +7125,7 @@ index e60e0ba..fe2135e 100644
  uint32_t PS2Runtime::allocateIopMemory(uint32_t size, uint32_t alignment)
  {
      return m_iopSubsystem ? m_iopSubsystem->allocateMemory(size, alignment) : 0u;
-@@ -2095,7 +2172,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2095,7 +2173,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
      base &= ~(normalizedAlignment - 1u);
      if (base < m_asyncCallbackStackFloor || base >= top)
      {
@@ -6992,7 +7143,7 @@ index e60e0ba..fe2135e 100644
      }
  
      m_asyncCallbackStackTop = base;
-@@ -2478,8 +2564,13 @@ void PS2Runtime::run()
+@@ -2478,8 +2565,13 @@ void PS2Runtime::run()
          {
              auto backend = std::make_unique<GSCpuBackend>();
              backend->SetAsync(true);
@@ -7007,7 +7158,7 @@ index e60e0ba..fe2135e 100644
          }
      }
  
-@@ -2504,6 +2595,7 @@ void PS2Runtime::run()
+@@ -2504,6 +2596,7 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -7015,7 +7166,7 @@ index e60e0ba..fe2135e 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2542,6 +2634,7 @@ void PS2Runtime::run()
+@@ -2542,6 +2635,7 @@ void PS2Runtime::run()
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
@@ -10506,3 +10657,167 @@ index 2167956..d8bfbb6 100644
          tc.Run("VIF control commands update MARK MASK ROW and COL registers", [](TestCase &t)
          {
              PS2Memory mem;
+diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+index 4261bfa..b3d4b89 100644
+--- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+@@ -72,6 +72,18 @@ namespace
+     constexpr uint32_t kInvocationQueuePc = 0x00160530u;
+     constexpr uint32_t kInvocationQueueResumePc = 0x00160540u;
+     constexpr uint32_t kInvocationQueueHandlerPc = 0x00160550u;
++    constexpr uint32_t kCriticalEnterPc = 0x00160600u;
++    constexpr uint32_t kCriticalBodyPc = 0x00160610u;
++    constexpr uint32_t kCriticalLeavePc = 0x00160620u;
++    constexpr uint32_t kCriticalAfterPc = 0x00160630u;
++    constexpr uint32_t kCriticalHandlerPc = 0x00160640u;
++    constexpr uint32_t kHandlerMainPc = 0x00160700u;
++    constexpr uint32_t kHandlerMainResumePc = 0x00160710u;
++    constexpr uint32_t kHandlerThreadPc = 0x00160720u;
++    constexpr uint32_t kHandlerThreadLoopPc = 0x00160730u;
++    constexpr uint32_t kHandlerFirstHalfPc = 0x00160740u;
++    constexpr uint32_t kHandlerSecondHalfPc = 0x00160750u;
++    constexpr uint32_t kStatusEie = 0x10000u;
+ 
+     constexpr uint32_t kTimer2Count = 0x10001000u;
+     constexpr uint32_t kTimer2Mode = 0x10001010u;
+@@ -373,6 +385,92 @@ namespace
+         ctx->pc = 0u;
+         runtime->requestStop();
+     }
++
++    void queueSifHandler(PS2Runtime *runtime, uint32_t pc)
++    {
++        GuestInvocation invocation{};
++        invocation.kind = GuestInvocationKind::SifCommand;
++        invocation.context.pc = pc;
++        setRegU32(invocation.context, 31, 0u);
++        runtime->eeScheduler().queueInvocation(std::move(invocation));
++    }
++
++    void criticalEnter(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        ctx->cop0_status &= ~kStatusEie; // di
++        queueSifHandler(runtime, kCriticalHandlerPc);
++        ctx->pc = kCriticalBodyPc;
++    }
++
++    void criticalBody(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        g_dispatchTrace.push_back(1);
++        ctx->pc = kCriticalLeavePc;
++    }
++
++    void criticalLeave(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        g_dispatchTrace.push_back(2);
++        ctx->cop0_status |= kStatusEie; // ei
++        ctx->pc = kCriticalAfterPc;
++    }
++
++    void criticalHandler(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        g_dispatchTrace.push_back(3);
++        ctx->pc = 0u;
++    }
++
++    void criticalAfter(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        g_dispatchTrace.push_back(4);
++        ctx->pc = 0u;
++        runtime->requestStop();
++    }
++
++    void handlerMain(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        EeScheduler &scheduler = runtime->eeScheduler();
++        g_testSemaphoreId = scheduler.createSemaphore(0, 1, 0u, 0u);
++        EeThreadCreateParams params{};
++        params.entry = kHandlerThreadPc;
++        params.stack = 0x001C0000u;
++        params.stackSize = 0x1000u;
++        params.priority = 10;
++        (void)scheduler.startThread(scheduler.createThread(params), 0u, *ctx, false);
++        ctx->pc = kHandlerMainResumePc;
++        scheduler.waitSemaphore(g_testSemaphoreId);
++    }
++
++    void handlerMainResume(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        g_dispatchTrace.push_back(3);
++        ctx->pc = 0u;
++        runtime->requestStop();
++    }
++
++    void handlerThread(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        queueSifHandler(runtime, kHandlerFirstHalfPc);
++        ctx->pc = kHandlerThreadLoopPc;
++    }
++
++    void handlerThreadLoop(uint8_t *, R5900Context *, PS2Runtime *)
++    {
++    }
++
++    void handlerFirstHalf(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        g_dispatchTrace.push_back(1);
++        runtime->eeScheduler().signalSemaphore(g_testSemaphoreId, true);
++        ctx->pc = kHandlerSecondHalfPc;
++    }
++
++    void handlerSecondHalf(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        g_dispatchTrace.push_back(2);
++        ctx->pc = 0u;
++    }
+ }
+ 
+ void register_ps2_runtime_interrupt_tests()
+@@ -602,6 +700,47 @@ void register_ps2_runtime_interrupt_tests()
+             t.IsFalse(g_invocationQueueSpChanged, "sequential callbacks should reuse the same stack depth");
+         });
+ 
++        tc.Run("a handler that becomes due between DI and EI waits for EI", [](TestCase &t)
++        {
++            TestEnv env;
++            env.runtime.registerFunction(kCriticalEnterPc, criticalEnter);
++            env.runtime.registerFunction(kCriticalBodyPc, criticalBody);
++            env.runtime.registerFunction(kCriticalLeavePc, criticalLeave);
++            env.runtime.registerFunction(kCriticalAfterPc, criticalAfter);
++            env.runtime.registerFunction(kCriticalHandlerPc, criticalHandler);
++            g_dispatchTrace.clear();
++
++            R5900Context mainContext{};
++            mainContext.pc = kCriticalEnterPc;
++            env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
++            env.runtime.eeScheduler().run();
++
++            t.IsTrue(g_dispatchTrace == std::vector<int>({1, 2, 3, 4}),
++                     "the handler should run right after EI, not inside the critical section");
++            t.Equals(env.runtime.eeScheduler().heldInvocations(), static_cast<uint64_t>(1u),
++                     "the held handler should be counted once");
++        });
++
++        tc.Run("a handler that wakes a more urgent thread finishes before the switch", [](TestCase &t)
++        {
++            TestEnv env;
++            env.runtime.registerFunction(kHandlerMainPc, handlerMain);
++            env.runtime.registerFunction(kHandlerMainResumePc, handlerMainResume);
++            env.runtime.registerFunction(kHandlerThreadPc, handlerThread);
++            env.runtime.registerFunction(kHandlerThreadLoopPc, handlerThreadLoop);
++            env.runtime.registerFunction(kHandlerFirstHalfPc, handlerFirstHalf);
++            env.runtime.registerFunction(kHandlerSecondHalfPc, handlerSecondHalf);
++            g_dispatchTrace.clear();
++
++            R5900Context mainContext{};
++            mainContext.pc = kHandlerMainPc;
++            env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
++            env.runtime.eeScheduler().run();
++
++            t.IsTrue(g_dispatchTrace == std::vector<int>({1, 2, 3}),
++                     "the woken thread should only run once the handler has returned");
++        });
++
+         tc.Run("iSignalSema defers selection until IRQ return", [](TestCase &t)
+         {
+             TestEnv env;
