@@ -1,40 +1,38 @@
-# Próxima etapa: som, depois desempenho
+# Próxima etapa: desempenho (som concluído)
 
-Escrito em 21/12/2026, no branch `recomp-estatica` (nada enviado ao GitHub).
+Atualizado em 22/12/2026, no branch `recomp-estatica` (nada enviado ao GitHub).
 Histórico completo das correções em `PROGRESSO.md`. O caminho ativo é a recompilação
 estática; `progresso/RETOMAR.txt` e o cabeçalho de `PROGRESSO.txt` ainda falam da
 decompilação antiga, que está pausada.
 
 ## Onde estamos
-- Corrida jogável: física, analógicos e memory card funcionando. O usuário jogou 5 minutos sem outros problemas.
-- 34–49 vsyncs/s dirigindo na `True Grits` (velocidade real = 60).
-- Sem som nenhum, sem vibração, vídeos `.FLM` pulados.
+- Corrida jogável, com som: música, menus, motor e buzina. O `AUDIO.IRX` real roda no emulador de IOP.
+- Conferido por gravação e espectrograma; falta o usuário ouvir e aprovar.
+- 40–59 vsyncs/s dirigindo na `True Grits` (velocidade real = 60).
+- Sem reverb, sem vibração, vídeos `.FLM` pulados.
 
-## Som: o que já existe
-- `LIBSD.IRX` e um sexto módulo, provavelmente `AUDIO.IRX`, carregam no emulador de IOP (`PS2Recomp/ps2xIOP`).
-- O SPU2 é emulado em `ps2xIOP/src/emulator/core/iop_spu2.cpp`: 48 vozes ADPCM, envelope, AutoDMA, DMA 4/7 e IRQ. Não tem reverb.
-- Saída no PC: `ps2xRuntime/src/lib/ps2_audio_stream.cpp`. `PS2X_AUDIO_CAPTURE=arquivo.wav` grava a mixagem do SPU2: serve para verificar o som sem ouvir.
-- Comandos IOP → jogo: `iop_rpc.cpp`, `dispatchSifCmdImport`, ordinais 12/13 → `sendSifCommand`.
+## Som: como funciona
+- Jogo e driver trocam SREGs (`0x1E`/`0x1F`: endereço e tamanho do buffer) e depois comandos SIF `0` de 64 bytes, com confirmação (`+0x1C`: 2 = dados, 3 = confirmação; `+0x1D`: tipo; `+0x1E`: posição na fila).
+- Jogo → IOP: `sceSifSendCmd` (`Kernel/Stubs/SIF.cpp`) → `IopSubsystem::sendSifCommand` → fila no `iop_emulator.cpp` → `IopRpcBridge::deliverCommand`.
+- IOP → jogo: `dispatchSifCmdImport` 12/13 → `dispatchSifCommand`. O comando `0x80000001` grava o SREG direto.
+- Os handlers de vblank do IOP (`vblank:8/9`) são chamados: o driver tira deles o seu relógio.
+- `recomp/rumble_overrides.cpp` liga `0x10B630`, `0x10B648` e `0x10BB50` às versões do runtime. Resta um só desvio: `0x001B9420` (vídeos).
+- Heap do jogo: o limite passou de `0x1F00000` para `0x1FC0000`. Antes o jogo encolhia o pool principal até ocupar tudo e o buffer de som não cabia; era o antigo "esgotamento do `guestMalloc`". Os pools internos do runtime foram para `0x80000`–`0xB1000`, área do kernel do PS2.
+- Abaixo de 60 vsyncs/s, `Spu2TimeStretcher` (`ps2_audio_stream.cpp`) alonga o som sem mudar o tom, até metade da velocidade.
+
+Diagnóstico (variáveis de ambiente):
+- `PS2X_SIF_TRACE=40`: imprime os primeiros 40 comandos SIF.
+- `PS2X_AUDIO_CAPTURE=arq.wav`: mixagem do SPU2. `PS2X_AUDIO_HOST_CAPTURE=arq.raw`: o que vai para a placa (s16le, estéreo, 48 kHz).
+- `PS2X_PERF_LOG=1`: vsyncs/s e cortes de áudio (`audio_underruns`) a cada 5 s.
 
 ## Som: o que falta
-`AUDIO.IRX` importa de `sifcmd` os ordinais 4, 5, 6, 8, 10, 11, 12 e 13, e conversa por comandos SIF, não por RPC.
-1. **Jogo → IOP não existe.** `sceSifSendCmd` (`Kernel/Stubs/SIF.cpp`) só copia os dados extras e ignora o comando (`a0`) e o pacote (`a1`, `a2`).
-2. **O IOP não guarda os handlers.** `dispatchSifCmdImport` responde 0 sem fazer nada nos ordinais 4–11. O 10 é `sceSifAddCmdHandler`. Faltam também a tabela de comandos e os registradores (`SetSreg`/`GetSreg`); conferir o significado de cada ordinal antes de implementar.
-3. **Espera do jogo:** `sub_001B6100` manda o comando `0x80000001` e espera `sceSifGetSreg(0x1F) != 0`. O guest lê isso em `rdram[0x1F7640 + reg*4]`, na função `0x0010B630`, que não foi identificada pelo analisador. O IOP precisa conseguir escrever ali.
-4. **Resposta do driver:** `sub_001AB860` espera `gp+0x1AEC != 0`, escrito pelo callback `sub_001ABD80` depois que `sub_001ABA00` envia comandos por `sub_001B6290`.
+- Reverb: o driver chama `sceSdSetEffectAttr` (`libsd:23`), mas `iop_spu2.cpp` não emula o efeito. Não foi verificado quais pistas o usam.
+- Vídeos `.FLM`: dependem do FFmpeg. Os chunks `VAGM` ainda não foram testados com o driver ativo.
 
-Só depois disso, remover os 4 desvios em `recomp/rumble_overrides.cpp` (`0x001B6100`, `0x001AB860`, `0x001ABA00`, `0x001B6290`).
-O quinto desvio (`0x001B9420`, vídeos) depende também do FFmpeg; mantê-lo.
-
-Cuidados:
-- Chunks de áudio `VAGM` seguram buffers de CD (`gp[-0x1B48]`) até o driver consumi-los. Com o som pela metade, o jogo pode travar ao carregar (ver `PROGRESSO.md`, pulo dos `.FLM`).
-- O som é gerado em tempo emulado. Abaixo de 60 vsyncs/s pode ficar lento ou picotado; isso ainda não foi testado.
-- A buzina (direcional para cima) é um bom teste simples; o motor testa som contínuo.
-
-## Depois: desempenho
-- O VU1 já é recompilado. `vu1Busy` ~40% inclui a entrega dos pacotes GIF, feita na thread EE.
-- Próximo ganho: passar o processamento de pacotes GIF (`gs_frontend`) para a thread do GS, ociosa ~36% do tempo.
-- Ainda não medido: o custo do código EE recompilado (compilado com `-O1`, em `recomp/build/CMakeCache.txt`) e outras pistas.
+## Desempenho
+- O VU1 já é recompilado. `vu1Busy` ~35–40% inclui a entrega dos pacotes GIF, feita na thread EE.
+- Próximo ganho: passar o processamento de pacotes GIF (`gs_frontend`) para a thread do GS, que fica ociosa boa parte do tempo.
+- Ainda não medido: o custo do emulador de IOP com o driver de som ativo, o do código EE recompilado (compilado com `-O1`, em `recomp/build/CMakeCache.txt`) e outras pistas.
 
 ## Como testar
 `tools/teste_jogo/jogo.sh` (Git Bash) controla o jogo sem controle físico:
@@ -44,7 +42,8 @@ Usa `%LOCALAPPDATA%\rumble-teste`, com memory card próprio. **Não apagar essa 
 Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e depois
 `cmake --build recomp/build --target rumble_recomp -j 8`.
 
-Suíte VU1/VU/GS/memória/float/controle: 294 de 298. Ela foi montada à mão (`PS2Recomp/ps2xTest/src`, pilha de 8 MB ou mais); não há script no projeto. As 4 falhas são conhecidas (3 `sceGsExecLoadImage` e `CT32 raster writes alias`).
+`tools/testes_runtime.sh` compila e roda todas as suítes (~1 min). Esperado: as 5 do IOP com saída 0 e `ps2x_tests` com 545 de 550.
+As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
 `git -C PS2Recomp add -N <arquivos novos>` e
