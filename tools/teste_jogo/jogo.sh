@@ -2,6 +2,7 @@
 # Testa o jogo sem controle fisico e sem tocar no save do usuario. Uso (Git Bash):
 #   jogo.sh montar              liga o executavel de teste (depois de compilar recomp/build)
 #   jogo.sh corrida [N]         abre o jogo e larga na N-esima pista a direita: 0 True Grits, 1 Flip Out (~45 s)
+#                               com CLASSE=2 CARRO=5, larga com o Tiberius Elite (exige liberar_pistas.py --carros)
 #   jogo.sh abrir               so abre o jogo
 #                               com RUMBLE_FILME=PAYOFF.FLM ou CREDITS.FLM, esse video toca no lugar da INTRO
 #   jogo.sh menu                abre e vai ate o menu principal, pulando a INTRO (~30 s)
@@ -25,7 +26,7 @@ EXE=$JOGO/rumble_teste.exe
 montar() {
     mkdir -p "$JOGO/disc"
     for d in DATA MODULES; do
-        [ -e "$JOGO/disc/$d" ] || pwsh -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w "$JOGO/disc/$d")' -Target '$(cygpath -w "$RAIZ/disc/$d")' | Out-Null"
+        [ -e "$JOGO/disc/$d" ] || powershell -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w "$JOGO/disc/$d")' -Target '$(cygpath -w "$RAIZ/disc/$d")' | Out-Null"
     done
     for f in SLUS_201.74 SYSTEM.CNF GLBLDATA.PS2; do [ -e "$JOGO/disc/$f" ] || cp "$RAIZ/disc/$f" "$JOGO/disc/"; done
     local cmd cxx obj=$(cygpath -m "$JOGO/pad_teste.o")
@@ -56,9 +57,15 @@ menu() { # passa pelo memory card e pula a INTRO (a EAGAMES o jogo nao deixa pul
     esperar_filme started 2; sleep 1; toque 4000 0.3
     esperar_filme ended 2; sleep 5
 }
+escolher_carro() { # na tela de carros: CLASSE desce ate a categoria, CARRO anda para a direita
+    local i
+    for ((i = 0; i < ${CLASSE:-0}; i++)); do toque 0040; sleep 0.8; done
+    for ((i = 0; i < ${CARRO:-0}; i++)); do toque 0020; sleep 1.2; done
+}
 corrida() {
     menu
-    for t in 3 3 3; do toque 4000 0.5; sleep $t; done
+    for t in 3 3; do toque 4000 0.5; sleep $t; done
+    escolher_carro; toque 4000 0.5; sleep 3
     for ((i = 0; i < ${1:-0}; i++)); do toque 0020; sleep 1; done
     for t in 4 1; do toque 4000 0.5; sleep $t; done
 }
@@ -68,9 +75,10 @@ montar) montar ;;
 abrir) abrir ;;
 menu) menu ;;
 corrida) corrida "$2" ;;
+carro) escolher_carro ;;
 toque) toque "$2" "$3" ;;
 segurar) segurar "$2" ;;
-foto) pwsh -NoProfile -File "$(cygpath -m "$AQUI/foto.ps1")" "$(cygpath -w "$2")" ;;
+foto) powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -m "$AQUI/foto.ps1")" "$(cygpath -w "$2")" ;;
 log) grep -a 'stats\]' "$JOGO/erro.log" | tail -"${2:-6}" ;;
 fechar) taskkill //F //IM rumble_teste.exe > /dev/null ;;
 *) sed -n '2,16p' "$0" ;;

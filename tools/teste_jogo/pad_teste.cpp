@@ -1,5 +1,5 @@
 // Substitui PSPadBackend no executavel de teste: o controle da porta 1 vem do arquivo
-// indicado por RUMBLE_PAD, com "MASCARA [LX LY RX RY]" (mascara em hex, eixos 0-255, centro 128).
+// indicado por RUMBLE_PAD (e o da porta 2, do arquivo de RUMBLE_PAD2, se existir), com "MASCARA [LX LY RX RY]" (mascara em hex, eixos 0-255, centro 128).
 // A mascara 10000 nao aperta nada: grava no log um retrato do heap, para procurar vazamentos.
 // A mascara 20000 grava 40 vblanks de comandos do GS em gs_1.gsr, gs_2.gsr... (repetir com gs_replay).
 // RUMBLE_FILME=PAYOFF.FLM (ou CREDITS.FLM) toca esse video no lugar da INTRO.
@@ -135,14 +135,15 @@ bool PSPadBackend::readState(int port, int slot, uint8_t *data, size_t size)
     data[1] = 0x73;
     data[2] = data[3] = 0xFF;
     data[4] = data[5] = data[6] = data[7] = 0x80;
-    const char *path = std::getenv("RUMBLE_PAD");
-    if (slot != 0 || port != 0 || !path)
+    const char *path = std::getenv(port == 0 ? "RUMBLE_PAD" : "RUMBLE_PAD2");
+    if (slot != 0 || port < 0 || port > 1 || !path)
         return true;
 
     // Numa thread a parte: abrir o arquivo custa ~0,5 ms, e na thread do jogo isso era 6% do tempo dela.
-    static std::atomic<uint64_t> estado{0x8080808000000000ull};
-    static std::once_flag inicio;
-    std::call_once(inicio, [path]() { std::thread([path]() { lerControle(path, estado); }).detach(); });
+    static std::atomic<uint64_t> estados[2]{0x8080808000000000ull, 0x8080808000000000ull};
+    static std::once_flag inicios[2];
+    std::atomic<uint64_t> &estado = estados[port];
+    std::call_once(inicios[port], [path, &estado]() { std::thread([path, &estado]() { lerControle(path, estado); }).detach(); });
     const uint64_t lido = estado.load(std::memory_order_relaxed);
     const unsigned mask = static_cast<unsigned>(lido), lx = lido >> 32 & 0xFF, ly = lido >> 40 & 0xFF, rx = lido >> 48 & 0xFF, ry = lido >> 56;
     data[2] = static_cast<uint8_t>(~mask);
