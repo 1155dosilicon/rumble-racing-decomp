@@ -911,10 +911,10 @@ index bd22f51..46eabf6 100644
      std::cout << "ps2xIOP import tests passed\n";
      return 0;
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..a5554b3 100644
+index 1d95b1f..327c7ed 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -384,6 +384,7 @@ add_library(ps2_runtime STATIC
+@@ -384,10 +384,12 @@ add_library(ps2_runtime STATIC
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -922,7 +922,12 @@ index 1d95b1f..a5554b3 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -395,6 +396,7 @@ add_library(ps2_runtime STATIC
+     src/lib/ps2_pad.cpp
++    src/lib/ps2_rumble.cpp
+     src/lib/ps2_rom_device.cpp
+     src/lib/ps2_vfs.cpp
+     src/lib/ps2_runtime.cpp
+@@ -395,6 +397,7 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -1109,7 +1114,7 @@ index 3f00d01..007c6f5 100644
      virtual uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const = 0;
      virtual void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value) = 0;
 diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
-index f7274a9..abea2a4 100644
+index f7274a9..f9a5c9f 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 @@ -40,6 +40,10 @@ public:
@@ -1280,7 +1285,7 @@ index f7274a9..abea2a4 100644
      };
      class RasterWorkers;
      // Estimated pixels per group of 8 rows, which is the unit row ranges are split at.
-@@ -214,29 +309,102 @@ private:
+@@ -214,29 +309,103 @@ private:
          int begin = 0;
          int end = 0;
      };
@@ -1354,6 +1359,7 @@ index f7274a9..abea2a4 100644
 +    void SubmitUnlocked(const PrimitiveRef &batch, bool sameState);
 +    // sameState promises the drawing state of the previous call.
 +    void QueuePrimitive(const PrimitiveRef &batch, bool sameState);
++    void QueueClipped(const PrimitiveRef &batch, bool sameState);
 +    // Makes state the one the next queued primitives use, flushing whatever they cannot join. False when a
 +    // primitive with this state must be drawn alone, in order.
 +    bool QueueState(const GSDrawState &state, bool indexed);
@@ -1390,7 +1396,7 @@ index f7274a9..abea2a4 100644
      // Per-primitive register decoding hoisted out of the per-pixel path.
      struct PixelPipeline;
      // A wrapped texel coordinate along one axis (plus its neighbour and weight when filtering).
-@@ -342,10 +510,10 @@ private:
+@@ -342,10 +511,10 @@ private:
  
      // Primitives that touch disjoint memory from each other's texture reads are batched and rasterized by
      // row bands on worker threads; anything that reads or writes VRAM otherwise flushes the batch first.
@@ -1403,7 +1409,7 @@ index f7274a9..abea2a4 100644
      // Rows each queued primitive can draw (inclusive, padded), so bands skip the others cheaply.
      std::vector<RowRange> m_pendingRows;
      uint64_t m_pendingClutGeneration = UINT64_MAX;
-@@ -363,6 +531,13 @@ private:
+@@ -363,8 +532,16 @@ private:
      // A tracked batch samples pages it also draws (top bytes under RGB24/Z24 writes only), so it records
      // reads and overwritten words to leave the texture page cache exactly as a serial draw would.
      bool m_pendingTracked = false;
@@ -1416,8 +1422,11 @@ index f7274a9..abea2a4 100644
 +    GSMem::TexturePageCache m_probeCache;
      // Every queued primitive could join a tracked batch: textured sprites or triangles writing the same pages.
      bool m_pendingTrackable = true;
++    bool m_lastTrimmed = false; // the last primitive was queued with a trimmed scissor (see QueuePrimitive)
      uint64_t m_pendingSpanKey = 0;
-@@ -376,10 +551,15 @@ private:
+     uint64_t m_pendingTargetKey = 0;
+     uint64_t m_pendingPixels = 0;
+@@ -376,10 +553,15 @@ private:
      mutable std::mutex m_queueMutex;
      mutable std::condition_variable m_queueReady;
      mutable std::condition_variable m_queueProgress;
@@ -1434,7 +1443,7 @@ index f7274a9..abea2a4 100644
      const GSRegisters *m_displayRegs = nullptr;
      uint64_t m_lastQueuedVSync = 0;
      // Written by the GS thread at each vblank in the stream, read by presentation.
-@@ -393,6 +573,8 @@ private:
+@@ -393,6 +575,8 @@ private:
      std::vector<std::vector<UndoEntry>> m_undoLogs;
      // One texture page cache per band, kept between batches: each holds an 8 KB page copy.
      std::vector<GSMem::TexturePageCache> m_bandCaches;
@@ -1443,7 +1452,7 @@ index f7274a9..abea2a4 100644
      // The batch the workers are drawing, moved out of the pending state so the next one can queue.
      struct InFlight
      {
-@@ -400,15 +582,18 @@ private:
+@@ -400,15 +584,18 @@ private:
          bool tracked = false;
          // Already drawn as one band on the launching thread: nothing to wait for.
          bool inlineBand = false;
@@ -1809,6 +1818,24 @@ index 09f3d9c..5837db4 100644
      std::vector<PendingTransfer> m_pendingGifTransfers;
      std::vector<PendingTransfer> m_pendingVif0Transfers;
      std::vector<PendingTransfer> m_pendingVif1Transfers;
+diff --git a/ps2xRuntime/include/runtime/ps2_rumble.h b/ps2xRuntime/include/runtime/ps2_rumble.h
+new file mode 100644
+index 0000000..1f0c955
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_rumble.h
+@@ -0,0 +1,12 @@
++#ifndef PS2_RUMBLE_H
++#define PS2_RUMBLE_H
++
++#include <cstdint>
++
++// Motors asked for by the guest (scePadSetActDirect). Any thread.
++void setPadMotors(int port, bool small, uint8_t large);
++// Sends the last request to the host controllers when it changes. Window thread only, once per frame.
++void updateHostRumble();
++void stopHostRumble();
++
++#endif
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
 index 67c8184..9afabb7 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
@@ -3059,10 +3086,26 @@ index 44eaef4..52bfbc9 100644
          const uint64_t cdStreamBytesProduced = g_mpeg_stub_state.cdStreamBytesProduced;
          const uint64_t cdStreamBytesDemuxed = g_mpeg_stub_state.cdStreamBytesDemuxed;
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..cdf727f 100644
+index b9551a3..8eaceb3 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-@@ -100,26 +100,40 @@ namespace ps2_stubs
+@@ -1,5 +1,6 @@
+ #include "Common.h"
+ #include "Pad.h"
++#include "runtime/ps2_rumble.h"
+ 
+ namespace ps2_stubs
+ {
+@@ -68,6 +69,8 @@ namespace ps2_stubs
+             uint8_t lastData[32]{};
+             uint32_t readCount = 0u;
+             uint32_t lastReadDataAddr = 0u;
++            // scePadSetActAlign: which motor (0 small, 1 large) each byte of scePadSetActDirect drives.
++            uint8_t actAlign[6]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+         };
+ 
+         std::mutex g_padOverrideMutex;
+@@ -100,26 +103,40 @@ namespace ps2_stubs
              }
          }
  
@@ -3107,7 +3150,7 @@ index b9551a3..cdf727f 100644
              if (gamepad < 0)
              {
                  return;
-@@ -326,10 +340,13 @@ namespace ps2_stubs
+@@ -326,10 +343,13 @@ namespace ps2_stubs
                      state.ly = backendData[7];
                      usedBackend = true;
                  }
@@ -3124,7 +3167,16 @@ index b9551a3..cdf727f 100644
                  }
              }
  
-@@ -545,16 +562,22 @@ namespace ps2_stubs
+@@ -366,6 +386,8 @@ namespace ps2_stubs
+             std::lock_guard<std::mutex> lock(g_padStateMutex);
+             resetPadStateLocked();
+         }
++        setPadMotors(0, false, 0u);
++        setPadMotors(1, false, 0u);
+         setReturnS32(ctx, 1);
+     }
+ 
+@@ -545,16 +567,22 @@ namespace ps2_stubs
              setReturnS32(ctx, currentId);
              return;
          case 3: // PAD_MODECUROFFS
@@ -3150,7 +3202,15 @@ index b9551a3..cdf727f 100644
              }
              else
              {
-@@ -664,7 +687,7 @@ namespace ps2_stubs
+@@ -606,6 +634,7 @@ namespace ps2_stubs
+             return;
+         }
+ 
++        setPadMotors(static_cast<int>(getRegU32(ctx, 4)), false, 0u);
+         portState->open = false;
+         portState->pressureEnabled = false;
+         portState->reqState = 0u;
+@@ -664,7 +693,7 @@ namespace ps2_stubs
          PS2_IF_AGRESSIVE_LOGS({
              if (g_padReadLogCount < 48)
              {
@@ -3159,6 +3219,56 @@ index b9551a3..cdf727f 100644
                  const bool gamepadStartPressed =
                      (gamepad >= 0) && IsGamepadButtonDown(gamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT);
                  const bool startPressed = (data[2] != 0xFFu || data[3] != 0xFFu ||
+@@ -705,15 +734,47 @@ namespace ps2_stubs
+ 
+     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        const uint32_t dataAddr = getRegU32(ctx, 6);
++        const uint8_t *data = dataAddr ? getConstMemPtr(rdram, dataAddr) : nullptr;
++        std::lock_guard<std::mutex> lock(g_padStateMutex);
++        PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
++                                                           static_cast<int>(getRegU32(ctx, 5)));
++        if (portState && portState->open && data)
++            std::memcpy(portState->actAlign, data, sizeof(portState->actAlign));
+         setReturnS32(ctx, 1);
+     }
+ 
+     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)rdram;
+         (void)runtime;
++        const uint32_t dataAddr = getRegU32(ctx, 6);
++        const uint8_t *data = dataAddr ? getConstMemPtr(rdram, dataAddr) : nullptr;
++        const int port = static_cast<int>(getRegU32(ctx, 4));
++        std::lock_guard<std::mutex> lock(g_padStateMutex);
++        const PadPortState *portState = lookupPadPortStateLocked(port, static_cast<int>(getRegU32(ctx, 5)));
++        if (portState && portState->open && data)
++        {
++            bool small = false;
++            uint8_t large = 0u;
++            for (size_t i = 0; i < sizeof(portState->actAlign); ++i)
++            {
++                if (portState->actAlign[i] == 0u)
++                    small = (data[i] & 1u) != 0u;
++                else if (portState->actAlign[i] == 1u)
++                    large = data[i];
++            }
++            setPadMotors(port, small, large);
++
++            static const bool s_trace = std::getenv("PS2X_RUMBLE_TRACE") != nullptr;
++            static uint32_t s_last[kPadPortCount]{};
++            const uint32_t now = large | (small ? 0x100u : 0u);
++            if (s_trace && now != s_last[port])
++            {
++                s_last[port] = now;
++                std::fprintf(stderr, "[rumble] port=%d small=%d large=%u\n", port, small ? 1 : 0, large);
++            }
++        }
+         setReturnS32(ctx, 1);
+     }
+ 
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 index 21b7659..637cdf8 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
@@ -3473,7 +3583,7 @@ index 401e53e..d6c2f8f 100644
          const uint32_t ret = runtime
                                   ? runtime->guestHeapLimit()
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f42ccda..3dbd257 100644
+index f42ccda..e0e642b 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -10,11 +10,15 @@
@@ -5288,12 +5398,51 @@ index f42ccda..3dbd257 100644
          if (std::isnan(minX) || std::isnan(maxX) || std::isnan(minY) || std::isnan(maxY))
              return {sx0, sy0, sx1, sy1};
          if (maxX - ofx < sx0 || minX - ofx > sx1 + 1 || maxY - ofy < sy0 || minY - ofy > sy1 + 1)
-@@ -1054,9 +2464,146 @@ uint32_t GSCpuBackend::RasterParticipants() const
+@@ -1054,9 +2464,185 @@ uint32_t GSCpuBackend::RasterParticipants() const
      return m_rasterParticipants != 0u ? m_rasterParticipants : defaultRasterParticipants();
  }
  
 -void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
 +void GSCpuBackend::QueuePrimitive(const PrimitiveRef &batch, bool sameState)
++{
++    // Games set scissors one row and column past the picture (0-224 for 224 rows). That row can be the first one
++    // of the depth buffer, and then nothing may be reordered; but hardly any primitive reaches it. Those that stay
++    // inside the picture draw the same pixels with the scissor trimmed to it, which shares no memory with depth.
++    const auto &ctx = batch.state.context;
++    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
++    const uint32_t frameBase = GSInternal::framePageBaseToBlock(ctx.frame.fbp);
++    const uint32_t depthBase = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
++    const auto overlapAt = [&](uint32_t maxX, uint32_t maxY)
++    {
++        return spansOverlap(pageSpan(frameBase, fbw, ctx.frame.psm, 0u, 0u, maxX, maxY),
++                            pageSpan(depthBase, fbw, ctx.zbuf.psm, 0u, 0u, maxX, maxY));
++    };
++    if (overlapAt(ctx.scissor.x1, ctx.scissor.y1))
++    {
++        const uint32_t maxX = std::min<uint32_t>(ctx.scissor.x1, fbw * 64u - 1u);
++        // Down to the last whole row of pages (32 rows each, for the 24 and 32-bit formats).
++        const uint32_t rows = ctx.scissor.y1 + 1u;
++        const uint32_t maxY = rows > 32u && rows % 32u != 0u ? rows / 32u * 32u - 1u : ctx.scissor.y1;
++        const PixelBounds bounds = primitiveBounds(batch.vertices, batch.vertexCount, ctx);
++        if (maxX >= ctx.scissor.x0 && maxY >= ctx.scissor.y0 && !overlapAt(maxX, maxY) &&
++            (bounds.empty() || (static_cast<uint32_t>(bounds.x1) <= maxX && static_cast<uint32_t>(bounds.y1) <= maxY)))
++        {
++            GSDrawState trimmed;
++            std::memcpy(static_cast<void *>(&trimmed), &batch.state, sizeof(trimmed));
++            trimmed.context.scissor.x1 = static_cast<decltype(trimmed.context.scissor.x1)>(maxX);
++            trimmed.context.scissor.y1 = static_cast<decltype(trimmed.context.scissor.y1)>(maxY);
++            const bool same = sameState && m_lastTrimmed;
++            m_lastTrimmed = true;
++            QueueClipped({batch.vertices, batch.vertexCount, trimmed}, same);
++            return;
++        }
++    }
++    const bool same = sameState && !m_lastTrimmed;
++    m_lastTrimmed = false;
++    QueueClipped(batch, same);
++}
++
++void GSCpuBackend::QueueClipped(const PrimitiveRef &batch, bool sameState)
 +{
 +    const GSDrawState &state = batch.state;
 +    const bool indexed = state.prim.tme && (isFourBitIndexedPsm(state.context.tex0.psm) || isEightBitIndexedPsm(state.context.tex0.psm));
@@ -5436,7 +5585,7 @@ index f42ccda..3dbd257 100644
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
      const uint32_t maxY = ctx.scissor.y1;
-@@ -1076,23 +2623,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1076,23 +2662,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      const bool topReader = texture.count != 0u && readsTopByteOnly(ctx.tex0.psm);
      const PageSpan frameTop = keepsTopByte(ctx.frame.psm) ? PageSpan{} : frame;
      const PageSpan depthTop = keepsTopByte(ctx.zbuf.psm) ? PageSpan{} : depth;
@@ -5470,7 +5619,7 @@ index f42ccda..3dbd257 100644
      // Tracked batches log overwritten words through direct target addressing, and rely on every
      // primitive reading a texel before writing a pixel and on all of them writing the same pages.
      const bool samplesEveryPixel = state.prim.type == GS_PRIM_SPRITE || state.prim.type == GS_PRIM_TRIANGLE ||
-@@ -1101,11 +2651,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1101,11 +2690,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      if (selfAlias && !trackable)
      {
          FlushPendingUnlocked(FlushReason::DrawAlone);
@@ -5483,7 +5632,7 @@ index f42ccda..3dbd257 100644
      }
  
      // Every queued primitive must address colour and depth the same way, so a pixel's bytes stay on the
-@@ -1176,8 +2722,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1176,8 +2761,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      markPages(m_pendingTexturePages, texture);
      if (!topReader)
          markPages(m_pendingFullTexturePages, texture);
@@ -5493,7 +5642,7 @@ index f42ccda..3dbd257 100644
      {
          const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
                                   (static_cast<uint64_t>(ctx.tex0.csa) << 16u) | (static_cast<uint64_t>(ctx.tex0.psm) << 24u) |
-@@ -1190,24 +2735,184 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1190,24 +2774,184 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
              m_pendingClutGeneration = m_clutGeneration;
              m_pendingClutKey = clutKey;
          }
@@ -5689,7 +5838,7 @@ index f42ccda..3dbd257 100644
      m_pendingRows.clear();
      m_pendingClutGeneration = UINT64_MAX;
      m_pendingClutReadIndex = 0u;
-@@ -1218,6 +2923,8 @@ void GSCpuBackend::ClearPendingUnlocked()
+@@ -1218,6 +2962,8 @@ void GSCpuBackend::ClearPendingUnlocked()
      m_pendingFullTexturePages.reset();
      m_pendingTopWritePages.reset();
      m_pendingTracked = false;
@@ -5698,7 +5847,7 @@ index f42ccda..3dbd257 100644
      m_pendingTrackable = true;
      m_pendingPixels = 0u;
      m_pendingRowWeights.fill(0u);
-@@ -1254,7 +2961,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
+@@ -1254,7 +3000,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
      for (uint32_t i = 0; i < f.bandStats.size(); ++i)
      {
          AddRasterStats(f.bandStats[i]);
@@ -5707,7 +5856,7 @@ index f42ccda..3dbd257 100644
              gsStats().undoEntries.fetch_add(m_undoLogs[i].size(), std::memory_order_relaxed);
      }
      if (f.tracked)
-@@ -1273,31 +2980,21 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1273,31 +3019,21 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
      if (statsEnabled)
          gsStats().flushes[static_cast<size_t>(reason)].fetch_add(1u, std::memory_order_relaxed);
  
@@ -5751,7 +5900,7 @@ index f42ccda..3dbd257 100644
      if (statsEnabled)
      {
          GSStatCounters &stats = gsStats();
-@@ -1306,17 +3003,16 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1306,17 +3042,16 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
          stats.batchPixels[kind].fetch_add(m_pendingPixels, std::memory_order_relaxed);
      }
      GSStatTimer timer(kind == 0 ? kTimeTracked : kind == 1 ? kTimeUntracked : kTimeSerialBatch);
@@ -5775,7 +5924,7 @@ index f42ccda..3dbd257 100644
      }
      ClearPendingUnlocked();
  }
-@@ -1335,17 +3031,46 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1335,17 +3070,46 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
  
      if (!inlineBand && (!m_workers || m_workers->participants() != RasterParticipants()))
          m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
@@ -5827,7 +5976,7 @@ index f42ccda..3dbd257 100644
      {
          if (m_undoLogs.size() < bands)
              m_undoLogs.resize(bands);
-@@ -1360,7 +3085,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1360,7 +3124,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
      // The batch leaves the pending state, which the caller refills while the workers draw this one.
      f.prims.swap(m_pending);
      f.cluts.swap(m_pendingCluts);
@@ -5836,7 +5985,7 @@ index f42ccda..3dbd257 100644
      f.primRows.swap(m_pendingRows);
      f.clutReadIndex = m_pendingClutReadIndex;
      f.next.store(0u, std::memory_order_relaxed);
-@@ -1386,7 +3111,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1386,7 +3150,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
      raster.rowEnd = f.bands[index].end;
      raster.cache = &m_bandCaches[index];
      raster.batched = true;
@@ -5849,7 +5998,7 @@ index f42ccda..3dbd257 100644
      {
          raster.trackReads = true;
          raster.undo = &m_undoLogs[index];
-@@ -1397,15 +3126,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1397,15 +3165,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
          raster.trace = const_cast<RasterTrace *>(&f.traces[index]);
      }
      raster.stats = f.bandStats.empty() ? nullptr : const_cast<RasterStats *>(&f.bandStats[index]);
@@ -5879,7 +6028,7 @@ index f42ccda..3dbd257 100644
      }
  }
  
-@@ -1416,6 +3155,19 @@ void GSCpuBackend::FinishTracked()
+@@ -1416,6 +3194,19 @@ void GSCpuBackend::FinishTracked()
      // cache: it copies a drawn-over page when loading it, so the page it ends on can hold words as they
      // were mid-batch.
      const InFlight &f = m_inflight;
@@ -5899,7 +6048,7 @@ index f42ccda..3dbd257 100644
      const std::vector<GSMem::TexturePageCache> &caches = m_bandCaches;
      const uint32_t bands = static_cast<uint32_t>(f.bands.size());
      const std::bitset<512> &kept = f.kept;
-@@ -1517,17 +3269,134 @@ void GSCpuBackend::FinishUntracked()
+@@ -1517,17 +3308,134 @@ void GSCpuBackend::FinishUntracked()
              best = static_cast<int>(i);
      }
      uint32_t lastPage = 0u;
@@ -6038,7 +6187,7 @@ index f42ccda..3dbd257 100644
  }
  
  void GSCpuBackend::SetAsync(bool enabled)
-@@ -1556,47 +3425,146 @@ void GSCpuBackend::SetAsync(bool enabled)
+@@ -1556,47 +3464,146 @@ void GSCpuBackend::SetAsync(bool enabled)
  
  void GSCpuBackend::SetDisplayRegisters(const GSRegisters *regs)
  {
@@ -6207,7 +6356,7 @@ index f42ccda..3dbd257 100644
      std::unique_lock<std::mutex> lock(m_queueMutex);
      const uint64_t target = m_queueSubmitted;
      m_queueProgress.wait(lock, [this, target]() { return m_queueCompleted >= target; });
-@@ -1605,55 +3573,119 @@ void GSCpuBackend::WaitForQueue() const
+@@ -1605,55 +3612,119 @@ void GSCpuBackend::WaitForQueue() const
  void GSCpuBackend::RunQueue()
  {
      ThreadNaming::SetCurrentThreadName("GSThread");
@@ -6346,7 +6495,7 @@ index f42ccda..3dbd257 100644
      case Command::Kind::LoadClut:
          category = kTimeClut;
          break;
-@@ -1675,9 +3707,6 @@ void GSCpuBackend::Execute(Command &command)
+@@ -1675,9 +3746,6 @@ void GSCpuBackend::Execute(Command &command)
      GSStatTimer timer(category);
      switch (command.kind)
      {
@@ -6356,7 +6505,7 @@ index f42ccda..3dbd257 100644
      case Command::Kind::LoadClut:
          LoadClutNow(command.tex0, command.texclut);
          break;
-@@ -1699,6 +3728,14 @@ void GSCpuBackend::Execute(Command &command)
+@@ -1699,6 +3767,14 @@ void GSCpuBackend::Execute(Command &command)
      case Command::Kind::CaptureFrame:
          CaptureFrameNow(command.display);
          break;
@@ -6371,7 +6520,7 @@ index f42ccda..3dbd257 100644
      }
  }
  
-@@ -1723,14 +3760,22 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
+@@ -1723,14 +3799,22 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
      }
      if (batch.vertexCount == 0u)
          return;
@@ -6398,7 +6547,7 @@ index f42ccda..3dbd257 100644
      if (!m_async)
      {
          LoadClutNow(tex0, texclut);
-@@ -1740,7 +3785,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+@@ -1740,7 +3824,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
      command.kind = Command::Kind::LoadClut;
      command.tex0 = tex0;
      command.texclut = texclut;
@@ -6407,7 +6556,7 @@ index f42ccda..3dbd257 100644
  }
  
  void GSCpuBackend::BeginTransfer(const GSTransferCommand &transfer)
-@@ -1775,7 +3820,9 @@ void GSCpuBackend::Flush()
+@@ -1775,7 +3859,9 @@ void GSCpuBackend::Flush()
  {
      // Queued commands are already on their way and the GS thread rasterizes batches when it runs dry;
      // waiting is left to Sync and to the readers.
@@ -6418,7 +6567,7 @@ index f42ccda..3dbd257 100644
          FlushNow();
  }
  
-@@ -1788,7 +3835,7 @@ void GSCpuBackend::TextureFlush()
+@@ -1788,7 +3874,7 @@ void GSCpuBackend::TextureFlush()
      }
      Command command;
      command.kind = Command::Kind::TextureFlush;
@@ -6427,7 +6576,7 @@ index f42ccda..3dbd257 100644
  }
  
  void GSCpuBackend::Sync(GSSyncReason reason)
-@@ -1898,6 +3945,11 @@ void GSCpuBackend::ResetUnlocked()
+@@ -1898,6 +3984,11 @@ void GSCpuBackend::ResetUnlocked()
  void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
  {
      std::lock_guard<std::mutex> lock(m_mutex);
@@ -6439,7 +6588,7 @@ index f42ccda..3dbd257 100644
      if (!m_vram || batch.vertexCount == 0u)
          return;
      if (gsStatsEnabled())
-@@ -1907,68 +3959,66 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+@@ -1907,68 +3998,66 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
              gsStats().texturedPrims.fetch_add(1u, std::memory_order_relaxed);
      }
      if (RasterParticipants() > 1u)
@@ -6553,7 +6702,7 @@ index f42ccda..3dbd257 100644
  }
  
  void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
-@@ -2029,7 +4079,18 @@ void GSCpuBackend::FlushNow()
+@@ -2029,7 +4118,18 @@ void GSCpuBackend::FlushNow()
  void GSCpuBackend::TextureFlushNow()
  {
      std::lock_guard<std::mutex> lock(m_mutex);
@@ -6573,7 +6722,7 @@ index f42ccda..3dbd257 100644
      m_texturePageCache.Invalidate();
  }
  
-@@ -2117,7 +4178,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
+@@ -2117,7 +4217,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
      return result;
  }
  
@@ -6582,7 +6731,7 @@ index f42ccda..3dbd257 100644
  {
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
-@@ -2144,10 +4205,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
+@@ -2144,10 +4244,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
          const PageSpan texture = pageSpan(tex.tbp0, tex.tbw, tex.psm, 0u, 0u, extentU - 1u, extentV - 1u);
          copyOnMiss = spansOverlap(texture, frame) || spansOverlap(texture, depth);
      }
@@ -6599,7 +6748,7 @@ index f42ccda..3dbd257 100644
  {
      const GSDrawState &state = batch.state;
      const auto &ctx = state.context;
-@@ -2257,25 +4322,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
+@@ -2257,25 +4361,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
          }
      });
  
@@ -6653,7 +6802,7 @@ index f42ccda..3dbd257 100644
  {
      const GSDrawState &state = batch.state;
      switch (state.prim.type)
-@@ -2376,6 +4464,8 @@ struct GSCpuBackend::PixelPipeline
+@@ -2376,6 +4503,8 @@ struct GSCpuBackend::PixelPipeline
      std::vector<UndoEntry> *undo = nullptr;
      const std::bitset<512> *undoPages = nullptr;
      uint32_t primitive = 0;
@@ -6662,7 +6811,7 @@ index f42ccda..3dbd257 100644
  };
  
  void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uint8_t r, uint8_t g, uint8_t b, uint8_t a, uint8_t fog)
-@@ -2666,6 +4756,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2666,6 +4795,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  framePixel = m_vram + frameOffset();
              if (pipe.undo)
                  RecordUndo(pipe, framePixel, x, y);
@@ -6671,7 +6820,7 @@ index f42ccda..3dbd257 100644
              writeTarget(fpsm, framePixel, pixel);
          }
          else
-@@ -2682,6 +4774,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2682,6 +4813,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  depthPixel = m_vram + depthOffset();
              if (pipe.undo)
                  RecordUndo(pipe, depthPixel, x, y);
@@ -6680,7 +6829,7 @@ index f42ccda..3dbd257 100644
              writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
          }
          else
-@@ -2919,6 +5013,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+@@ -2919,6 +5052,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
      pipe.undo = raster.undo;
      pipe.undoPages = raster.undoPages;
      pipe.primitive = raster.primitive;
@@ -6689,7 +6838,7 @@ index f42ccda..3dbd257 100644
      return pipe;
  }
  
-@@ -3176,49 +5272,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
+@@ -3176,49 +5311,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
             (static_cast<uint32_t>(a) << 24);
  }
  
@@ -6744,7 +6893,7 @@ index f42ccda..3dbd257 100644
  
      uint8_t r = v1.r, g = v1.g, b = v1.b, a = v1.a;
      uint64_t writtenPixels = 0u;
-@@ -3226,73 +5290,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3226,73 +5329,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      if (state.prim.tme)
      {
          const auto &tex = ctx.tex0;
@@ -6821,7 +6970,7 @@ index f42ccda..3dbd257 100644
  
              if (raster.batched)
              {
-@@ -3380,7 +5388,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3380,7 +5427,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      }
  }
  
@@ -6830,7 +6979,7 @@ index f42ccda..3dbd257 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -3420,50 +5428,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3420,50 +5467,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
      const float invAbsDenom = 1.0f / std::fabs(denom);
      constexpr float kEdgeEpsilon = 1.0e-4f;
  
@@ -6882,7 +7031,7 @@ index f42ccda..3dbd257 100644
  
      uint64_t insidePixels = 0u;
      uint64_t writtenPixels = 0u;
-@@ -3473,18 +5438,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3473,18 +5477,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
          float py = static_cast<float>(y) + 0.5f;
          int spanX0 = minX;
          int spanX1 = maxX;
@@ -6902,7 +7051,7 @@ index f42ccda..3dbd257 100644
          if (spanX0 > spanX1)
              continue;
          testedPixels += static_cast<uint64_t>(spanX1 - spanX0 + 1);
-@@ -3707,7 +5661,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3707,7 +5700,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
  #pragma float_control(pop)
  #endif
  
@@ -6911,7 +7060,7 @@ index f42ccda..3dbd257 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -4204,11 +6158,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+@@ -4204,11 +6197,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
      // display conversion without holding the producer-side raster lock.
      thread_local std::vector<uint8_t> snapshot;
      GSPresentationRequest shown = request;
@@ -6928,7 +7077,7 @@ index f42ccda..3dbd257 100644
      }
      bool captured = false;
      {
-@@ -4353,12 +6310,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -4353,12 +6349,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
  
      const GSFrameReg &displayFrame = valid1 ? displayFrame1 : displayFrame2;
      const GSDisplayReadOrigin &origin = valid1 ? origin1 : origin2;
@@ -8279,11 +8428,145 @@ index 8590f14..fb02530 100644
      {
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
+diff --git a/ps2xRuntime/src/lib/ps2_rumble.cpp b/ps2xRuntime/src/lib/ps2_rumble.cpp
+new file mode 100644
+index 0000000..bfcab71
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_rumble.cpp
+@@ -0,0 +1,111 @@
++// raylib's GLFW backend has no vibration, so the motors go straight to XInput on Windows.
++#include "runtime/ps2_rumble.h"
++
++#include <array>
++#include <atomic>
++
++namespace
++{
++    // Bits 0-7: large motor; bit 8: small motor (on/off, as in the DualShock 2).
++    std::array<std::atomic<uint32_t>, 2> g_motors{};
++}
++
++void setPadMotors(int port, bool small, uint8_t large)
++{
++    if (port >= 0 && port < static_cast<int>(g_motors.size()))
++        g_motors[static_cast<size_t>(port)].store(large | (small ? 0x100u : 0u), std::memory_order_relaxed);
++}
++
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <xinput.h>
++
++#include <cstring>
++
++extern "C" int glfwJoystickPresent(int jid);
++extern "C" const char *glfwGetJoystickGUID(int jid);
++
++namespace
++{
++    using GetStateFn = DWORD(WINAPI *)(DWORD, XINPUT_STATE *);
++    using SetStateFn = DWORD(WINAPI *)(DWORD, XINPUT_VIBRATION *);
++
++    struct XInputApi
++    {
++        GetStateFn getState = nullptr;
++        SetStateFn setState = nullptr;
++
++        XInputApi()
++        {
++            HMODULE module = LoadLibraryA("xinput1_4.dll");
++            if (!module)
++                module = LoadLibraryA("xinput9_1_0.dll");
++            if (!module)
++                return;
++            getState = reinterpret_cast<GetStateFn>(reinterpret_cast<void *>(GetProcAddress(module, "XInputGetState")));
++            setState = reinterpret_cast<SetStateFn>(reinterpret_cast<void *>(GetProcAddress(module, "XInputSetState")));
++        }
++    };
++
++    // The pad that PSPadBackend reads for this port, as an XInput user; -1 if it is not an XInput device.
++    int xinputUser(const XInputApi &api, int port)
++    {
++        int gamepads = 0;
++        int rank = 0;
++        for (int jid = 0; jid < 4; ++jid)
++        {
++            if (!glfwJoystickPresent(jid))
++                continue;
++            const char *guid = glfwGetJoystickGUID(jid);
++            const bool xinput = guid && std::strncmp(guid, "78696e707574", 12) == 0; // "xinput"
++            if (gamepads++ == port)
++            {
++                if (!xinput)
++                    return -1;
++                for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user)
++                {
++                    XINPUT_STATE state{};
++                    if (api.getState(user, &state) == ERROR_SUCCESS && rank-- == 0)
++                        return static_cast<int>(user);
++                }
++                return -1;
++            }
++            rank += xinput ? 1 : 0;
++        }
++        return -1;
++    }
++
++    void apply(bool stop)
++    {
++        static std::array<uint32_t, 2> sent{};
++        static std::array<int, 2> users{-1, -1};
++        for (size_t port = 0; port < sent.size(); ++port)
++        {
++            const uint32_t wanted = stop ? 0u : g_motors[port].load(std::memory_order_relaxed);
++            if (wanted == sent[port])
++                continue;
++            static const XInputApi api;
++            if (!api.getState || !api.setState)
++                return;
++            // Looked up when the motors start: controllers can be plugged in at any time.
++            if (sent[port] == 0u)
++                users[port] = xinputUser(api, static_cast<int>(port));
++            sent[port] = wanted;
++            if (users[port] < 0)
++                continue;
++            XINPUT_VIBRATION vibration{};
++            vibration.wLeftMotorSpeed = static_cast<WORD>((wanted & 0xFFu) * 257u);
++            vibration.wRightMotorSpeed = (wanted & 0x100u) ? 0xFFFFu : 0u;
++            api.setState(static_cast<DWORD>(users[port]), &vibration);
++        }
++    }
++}
++
++void updateHostRumble() { apply(false); }
++void stopHostRumble() { apply(true); }
++#else
++void updateHostRumble() {}
++void stopHostRumble() {}
++#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..b002b6d 100644
+index e60e0ba..4aa4667 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -94,7 +94,7 @@ namespace
+@@ -14,6 +14,7 @@
+ #include "ps2_host_backend.h"
+ #include "ps2_iop_host.h"
+ #include "ps2_audio_stream.h"
++#include "runtime/ps2_rumble.h"
+ #include "ps2x/iop/iop_subsystem.h"
+ 
+ #include <iostream>
+@@ -51,7 +52,7 @@ static constexpr int HOST_WINDOW_WIDTH = 960;
+ static constexpr int HOST_WINDOW_HEIGHT = 544;
+ #else
+ static constexpr int HOST_WINDOW_WIDTH = FB_WIDTH;
+-static constexpr int HOST_WINDOW_HEIGHT = DEFAULT_DISPLAY_HEIGHT;
++static constexpr int HOST_WINDOW_HEIGHT = 480; // 4:3, as on a TV
+ #endif
+ struct ElfHeader
+ {
+@@ -94,7 +95,7 @@ namespace
      constexpr uint32_t kGuestHeapDefaultBase = 0x00100000u;
      constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
      constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
@@ -8292,7 +8575,7 @@ index e60e0ba..b002b6d 100644
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
      constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
-@@ -377,6 +377,71 @@ namespace
+@@ -377,6 +378,71 @@ namespace
      }
  }
  
@@ -8364,7 +8647,17 @@ index e60e0ba..b002b6d 100644
  static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-@@ -412,13 +477,20 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -396,6 +462,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     // all-black frames latched for display (a black flash a player reports is one of these)
+     // and the host audio ring's underruns and latency drops (audible as skips or crackle).
+     static const bool s_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
++    static uint32_t s_gameFrames = 0u;
++    static uint64_t s_longestGameFrame = 0u;  // in vblanks, since the last report
++    static uint64_t s_lastGameFrameTick = 0u;
+     static uint32_t s_blackFrames = 0u;
+     static uint64_t s_lastBlackTick = 0u;
+     static uint32_t s_lastBlackDisplayFbp = 0u;
+@@ -412,13 +481,20 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              ++s_hostFrames;
              const auto now = std::chrono::steady_clock::now();
              const double elapsed = std::chrono::duration<double>(now - s_lastReport).count();
@@ -8383,21 +8676,42 @@ index e60e0ba..b002b6d 100644
                  const uint64_t pushed = spu2AudioPushedFrames();
                  std::fprintf(stderr,
 -                             "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu\n",
-+                             "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu held_irqs=%llu\n",
++                             "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu held_irqs=%llu game_fps=%.1f longest_frame=%llu\n",
                               static_cast<unsigned long long>(currentTick),
                               static_cast<double>(currentTick - s_lastTick) / elapsed,
                               static_cast<double>(s_hostFrames) / elapsed,
-@@ -428,7 +500,8 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -428,7 +504,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                               s_lastBlackSourceFbp,
                               static_cast<double>(pushed - s_lastPushed) / elapsed,
                               static_cast<unsigned long long>(underruns - s_lastUnderruns),
 -                             static_cast<unsigned long long>(audioDrops - s_lastAudioDrops));
 +                             static_cast<unsigned long long>(audioDrops - s_lastAudioDrops),
-+                             static_cast<unsigned long long>(rt->eeScheduler().heldInvocations()));
++                             static_cast<unsigned long long>(rt->eeScheduler().heldInvocations()),
++                             static_cast<double>(s_gameFrames) / elapsed,
++                             static_cast<unsigned long long>(s_longestGameFrame));
++                s_gameFrames = 0u;
++                s_longestGameFrame = 0u;
                  s_lastReport = now;
                  s_lastTick = currentTick;
                  s_hostFrames = 0u;
-@@ -704,6 +777,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
+@@ -523,6 +604,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+         }
+         ++s_uploadDebugCount;
+     });
++    // New pictures from the game: it can miss vblanks (30 per second, or uneven) while guest_vps stays at 60.
++    // Compared by content: this works whether or not the game flips between two buffers.
++    static std::vector<uint8_t> s_previousPicture;
++    if (s_perfLog && s_scratch != s_previousPicture)
++    {
++        s_previousPicture = s_scratch;
++        ++s_gameFrames;
++        s_longestGameFrame = std::max(s_longestGameFrame, currentTick - s_lastGameFrameTick);
++        s_lastGameFrameTick = currentTick;
++    }
+     s_lastDisplayFbp = displayFbp;
+     s_lastSourceFbp = sourceFbp;
+     s_lastPreferred = usedPreferredDisplaySource;
+@@ -704,6 +795,11 @@ ps2x::iop::DebugSnapshot PS2Runtime::iopDebugSnapshot() const
      return m_iopSubsystem->debugSnapshot();
  }
  
@@ -8409,7 +8723,15 @@ index e60e0ba..b002b6d 100644
  uint32_t PS2Runtime::allocateIopMemory(uint32_t size, uint32_t alignment)
  {
      return m_iopSubsystem ? m_iopSubsystem->allocateMemory(size, alignment) : 0u;
-@@ -2095,7 +2173,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -817,6 +913,7 @@ bool PS2Runtime::initialize(const char *title)
+ #else
+         SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
++        SetExitKey(KEY_NULL); // Escape is a pad button (circle), not "quit"
+         InitAudioDevice();
+         m_audioBackend.setAudioReady(IsAudioDeviceReady());
+ #endif
+@@ -2095,7 +2192,16 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
      base &= ~(normalizedAlignment - 1u);
      if (base < m_asyncCallbackStackFloor || base >= top)
      {
@@ -8427,7 +8749,46 @@ index e60e0ba..b002b6d 100644
      }
  
      m_asyncCallbackStackTop = base;
-@@ -2478,8 +2565,13 @@ void PS2Runtime::run()
+@@ -2445,6 +2551,38 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
+ }
+ 
++#if !defined(PLATFORM_VITA)
++// Borderless window over the whole monitor. One pixel taller than it: at the exact size (what raylib's
++// ToggleBorderlessWindowed does) an AMD driver took the window over and presented about 1 frame per second.
++static void toggleFullscreenWindow()
++{
++    static bool s_fullscreen = false;
++    static Vector2 s_position{};
++    static int s_width = 0;
++    static int s_height = 0;
++    s_fullscreen = !s_fullscreen;
++    if (s_fullscreen)
++    {
++        s_position = GetWindowPosition();
++        s_width = GetScreenWidth();
++        s_height = GetScreenHeight();
++        const int monitor = GetCurrentMonitor();
++        const Vector2 origin = GetMonitorPosition(monitor);
++        SetWindowState(FLAG_WINDOW_UNDECORATED);
++        SetWindowPosition(static_cast<int>(origin.x), static_cast<int>(origin.y));
++        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor) + 1);
++        HideCursor();
++    }
++    else
++    {
++        ClearWindowState(FLAG_WINDOW_UNDECORATED);
++        SetWindowSize(s_width, s_height);
++        SetWindowPosition(static_cast<int>(s_position.x), static_cast<int>(s_position.y));
++        ShowCursor();
++    }
++}
++#endif
++
+ void PS2Runtime::run()
+ {
+     m_stopRequested.store(false, std::memory_order_relaxed);
+@@ -2478,8 +2616,13 @@ void PS2Runtime::run()
          {
              auto backend = std::make_unique<GSCpuBackend>();
              backend->SetAsync(true);
@@ -8442,7 +8803,7 @@ index e60e0ba..b002b6d 100644
          }
      }
  
-@@ -2504,6 +2596,7 @@ void PS2Runtime::run()
+@@ -2504,6 +2647,7 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -8450,7 +8811,7 @@ index e60e0ba..b002b6d 100644
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
-@@ -2542,6 +2635,7 @@ void PS2Runtime::run()
+@@ -2542,6 +2686,7 @@ void PS2Runtime::run()
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
@@ -8458,6 +8819,39 @@ index e60e0ba..b002b6d 100644
  
          BeginDrawing();
          ClearBackground(BLACK);
+@@ -2549,9 +2694,9 @@ void PS2Runtime::run()
+         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+         const float screenWidth = static_cast<float>(GetScreenWidth());
+         const float screenHeight = static_cast<float>(GetScreenHeight());
+-        const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
+-        const float dstWidth = srcWidth * scale;
+-        const float dstHeight = srcHeight * scale;
++        // The TV stretches every mode to 4:3, whatever its size in pixels (512x448 here).
++        const float dstWidth = std::min(screenWidth, screenHeight * 4.0f / 3.0f);
++        const float dstHeight = dstWidth * 3.0f / 4.0f;
+         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
+         const Rectangle dstRect{
+             (screenWidth - dstWidth) * 0.5f,
+@@ -2564,6 +2709,11 @@ void PS2Runtime::run()
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
+         EndDrawing();
++#if !defined(PLATFORM_VITA)
++        if (IsKeyPressed(KEY_F11))
++            toggleFullscreenWindow();
++#endif
++        updateHostRumble();
+ 
+         if (WindowShouldClose())
+         {
+@@ -2574,6 +2724,7 @@ void PS2Runtime::run()
+     }
+ 
+     requestStop();
++    stopHostRumble();
+     if (gameThread.joinable())
+     {
+         gameThread.join();
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index a3280a8..843c99b 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
@@ -11402,6 +11796,89 @@ index 6974254..31a50b9 100644
 +    default: return UpperOps::selectArithmetic<true>(special);
      }
  }
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 563bcbd..59cd755 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -13,6 +13,7 @@
+ #include <filesystem>
+ #include <exception>
+ #include <algorithm>
++#include <cstdio>
+ #include <cstdlib>
+ 
+ #if defined(__ANDROID__)
+@@ -23,8 +24,41 @@
+ #include <cstring>
+ #endif
+ 
++#if defined(_WIN32)
++extern "C" __declspec(dllimport) void *__stdcall GetStdHandle(unsigned long id);
++extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void *module, wchar_t *path, unsigned long size);
++extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void *owner, const char *text, const char *caption, unsigned type);
++#endif
++
+ namespace
+ {
++#if defined(_WIN32)
++    // Shortcuts and other launchers can start us in any folder; the game is next to the executable.
++    void enterExecutableFolder()
++    {
++#if defined(PS2X_DEFAULT_BOOT_ELF)
++        std::error_code ec;
++        if (std::filesystem::exists(PS2X_DEFAULT_BOOT_ELF, ec))
++            return;
++        wchar_t path[32768];
++        const unsigned long length = GetModuleFileNameW(nullptr, path, 32768u);
++        if (length > 0u && length < 32768u)
++            std::filesystem::current_path(std::filesystem::path(path).parent_path(), ec);
++#endif
++    }
++
++    // Opened from Explorer without a console there is nowhere to print: keep a log next to the game.
++    bool redirectLogWithoutConsole()
++    {
++        void *handle = GetStdHandle(static_cast<unsigned long>(-12)); // STD_ERROR_HANDLE
++        if (handle != nullptr && handle != reinterpret_cast<void *>(-1))
++            return false;
++        std::freopen("rumble_log.txt", "w", stderr);
++        std::setvbuf(stderr, nullptr, _IONBF, 0);
++        return true;
++    }
++#endif
++
+ #if defined(__ANDROID__)
+     int g_logcatPipeFds[2]{-1, -1};
+     std::thread g_logcatThread;
+@@ -168,6 +202,11 @@ int main(int argc, char *argv[])
+ {
+ #if defined(__ANDROID__)
+     redirectStdioToLogcat();
++#endif
++#if defined(_WIN32)
++    if (argc < 2)
++        enterExecutableFolder();
++    const bool noConsole = redirectLogWithoutConsole();
+ #endif
+     setupTerminateLogger();
+ 
+@@ -176,6 +215,16 @@ int main(int argc, char *argv[])
+         std::filesystem::path pathObj = getExecutablePath(argc, argv);
+ 
+         std::string filePathStr = pathObj.string();
++#if defined(_WIN32)
++        if (!std::filesystem::exists(pathObj))
++        {
++            const std::string message = "Game file not found:\n" + filePathStr;
++            std::cerr << message << std::endl;
++            if (noConsole)
++                MessageBoxA(nullptr, message.c_str(), "PS2-Recomp", 0x10u);
++            return 1;
++        }
++#endif
+         std::string elfName = pathObj.filename().string();
+         std::string normalizedId = normalizeGameId(elfName);
+ 
 diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
 index d632faa..4a86ca9 100644
 --- a/ps2xTest/CMakeLists.txt

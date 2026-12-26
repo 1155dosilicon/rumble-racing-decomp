@@ -13,10 +13,11 @@ para C++ e ligado a um runtime que faz o papel do console. Não é um emulador d
 | Menus, corridas, 15 pistas | funcionam |
 | Som (música, motor, efeitos) | funciona, com o driver original do jogo; falta o reverb |
 | Vídeos | funcionam |
-| Controle | funciona, com analógicos; falta a vibração |
+| Controle | funciona, com analógicos; vibração em controles XInput (Xbox), ainda sem teste com controle físico |
 | Memory card | funciona |
 | Velocidade | perto de 60 vsyncs/s em um Xeon E3-1270 v2; cai com muitos efeitos na tela |
-| Campeonatos e corridas com 2 jogadores | ainda não testados |
+| Campeonato | avança entre as provas; copa inteira ainda não testada |
+| 2 jogadores | funciona, a 42–52 vsyncs/s nos trechos pesados |
 
 Detalhes, medições e pendências em [`docs/ESTADO.md`](docs/ESTADO.md).
 
@@ -47,8 +48,11 @@ cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_
   -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
 cmake --build recomp/build --target rumble_recomp -j 8
 
-# 5. Joga
+# 5. Joga (F11: tela cheia)
 recomp/build/rumble_recomp.exe disc/SLUS_201.74
+
+# Opcional: pasta pronta em build/beta, que abre com dois cliques (uso próprio, não distribuir)
+bash tools/montar_beta.sh
 ```
 
 ## Pastas

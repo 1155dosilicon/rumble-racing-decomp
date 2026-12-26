@@ -1,6 +1,6 @@
 # Estado atual
 
-Atualizado em 22/12/2026. O que foi feito, em ordem, está em `HISTORICO.md`; como compilar do zero, no `README.md`.
+Atualizado em 26/12/2026. O que foi feito, em ordem, está em `HISTORICO.md`; como compilar do zero, no `README.md`.
 O caminho ativo é a recompilação estática. A decompilação antiga está pausada (`docs/decomp/`, `progresso/`).
 
 ## Onde estamos
@@ -9,7 +9,9 @@ O caminho ativo é a recompilação estática. A decompilação antiga está pau
 - **Travamento único na `Flip Out` (22/12):** aconteceu uma vez, não foi reproduzido, e o usuário decidiu encerrar o assunto. Reabrir só se travar de novo; ver "Travamento".
 - Os números antigos (57,7 e 56,7) vieram de um carro quase parado na parede e **não valem como corrida real**. Números com o piloto novo em "Desempenho".
 - Vídeos `.FLM` tocam com som (Correção #24); ver "Vídeos".
-- Sem reverb, sem vibração.
+- Sem reverb. Vibração por XInput (`ps2_rumble.cpp`): o jogo manda os comandos (`PS2X_RUMBLE_TRACE=1` mostra), falta conferir num controle físico.
+- **Beta (26/12):** `tools/montar_beta.sh` monta `build/beta`, que abre com dois cliques (F11: tela cheia; log em `rumble_log.txt`). Só para uso próprio.
+- **Tela cheia:** a janela é 1 pixel mais alta que o monitor de propósito. No tamanho exato (`ToggleBorderlessWindowed` da raylib), o driver AMD caiu para 1,4 quadro/s.
 
 ## Ao retomar
 0. Se o usuário relatar outro travamento, ler `recomp/build/travamento.txt`, `travamento_ram.bin` (jogo) e `travamento_iop.bin` (som) antes de qualquer teste: a próxima execução pode sobrescrevê-los.
@@ -27,7 +29,8 @@ O caminho ativo é a recompilação estática. A decompilação antiga está pau
   - Quedas de 1 s até 53 no início do trecho aparecem em várias pistas e coincidem com o piloto procurando a memória do jogo; provavelmente são do teste.
   - A memória ia de 214 MB na 1ª pista a 272 MB na 15ª (pico 275), e crescia até repetindo a mesma pista (201,7 → 242,8 em 7 corridas). Corrigido na #25: agora vai de 195 a cerca de 220 MB e, da 6ª pista em diante, oscila entre 210 e 224 (pico 231).
   - Na repetição depois da #25, com o Chrome do usuário gastando 1 núcleo, nenhuma pista travou nem perdeu som, mas os vsyncs/s dessa rodada não servem de referência. Nas pistas 11 a 14 a janela estava minimizada: sem fotos e quase sem números.
-- Ainda não testado: pistas inteiras, campeonatos e 2 jogadores.
+- **2 jogadores (26/12):** a corrida funciona; em `True Grits` cai para 42–52 vsyncs/s nos trechos pesados. No teste, o segundo controle vem de `RUMBLE_PAD2=arquivo`.
+- **Stunt Challenge e Showdown (26/12):** vão até o resultado sem travar.
 
 ## Travamento
 Encerrado por decisão do usuário (22/12/2026). As notas ficam para o caso de voltar a acontecer, em qualquer pista.
@@ -45,7 +48,7 @@ Encerrado por decisão do usuário (22/12/2026). As notas ficam para o caso de v
 ## Jogo: endereços úteis (`gp` = `0x1F16F0`)
 - Carro do jogador em `[gp+0xBB0]`: `+0x30` direção, `+0x40` posição, `+0x134/5` power-ups guardados, `+0xEC` dados físicos, `+0x158` estado do piloto.
 - Nitro de manobra: `0x175F20(carro, pontos)`. Dados físicos: `+0xA28` pontos e `+0xA3C` contagem até o prêmio.
-- Linha de corrida da IA: `[gp+0x1050]`, nós de 0x20 bytes.
+- Linha de corrida da IA: `[gp+0x1050]`, nós de 0x20 bytes: posição em `+4`, largura em `+0x10` (0,5 a 2), até 2 sucessores em `+0x14`, marcas em `+0x18` (`0x10` parece ser rampa).
 
 ## Som: como funciona
 - Jogo e driver trocam SREGs (`0x1E`/`0x1F`: endereço e tamanho do buffer) e depois comandos SIF `0` de 64 bytes, com confirmação (`+0x1C`: 2 = dados, 3 = confirmação; `+0x1D`: tipo; `+0x1E`: posição na fila).
@@ -81,6 +84,8 @@ Diagnóstico (variáveis de ambiente):
 - **Power-ups:** nenhum sozinho derruba a corrida. Isolados por 13 s cada na `Flip Out` (`--blocos 13 --ritmo 1`), o pior segundo foi 48,8 no tipo 3 (no meio do pelotão), 56,9 no 2, ~57,7 nos 0 e 1, e 59,7 ou mais nos outros. As quedas maiores vêm de vários efeitos sobrepostos perto dos rivais: triângulos transparentes grandes, com poucas texturas T4 pequenas (~200 Mpixels/s). Não é `TEXFLUSH` nem leitura do GS.
   - Texturas muito usadas em um lote agora são decodificadas antes (`DecodePendingTextures`) e os desenhistas usam AVX quando existe. Nas gravações desses momentos: 14,8 → 13,1 e 17,1 → 13,8 ms por vblank (o limite é 16,7), com imagem idêntica bit a bit. Ainda há quedas nesse exagero.
   - O pior segundo de `--poderes` varia muito entre corridas iguais (21 a 51); para comparar versões, usar uma gravação com `gs_replay`.
+- **Fumaça na escolha de carros (26/12):** caía até 24 quadros/s com 2 jogadores. O recorte do jogo vai até a linha 224 (a tela acaba na 223), onde a cor encosta na memória de profundidade; por isso cada triângulo era desenhado sozinho, numa thread só. `GSCpuBackend::QueuePrimitive` agora tira essa linha do recorte quando o desenho não chega nela. Na gravação do pico: 12,6 → 8,6 ms por vblank, com o mesmo hash. Na tela: pior segundo de 24 → 55 com 2 jogadores.
+- **`game_fps` e `longest_frame` na linha `[perf]`:** imagens novas por segundo e o maior intervalo, em vblanks. `guest_vps` fica em 60 mesmo quando o jogo perde quadros: as medidas mais antigas, só com ele, podem esconder quedas.
 - Próximos alvos: preenchimento transparente no GS (os 4 núcleos já saturam); VU1, `UNPACK` e IOP na EE.
 - Medido com `piloto.py` (vsyncs/s por segundo, 60 = velocidade real):
   - `Flip Out`, corrida inteira com 139 nitros forçados: pior 57,6, média 60,0, sem travar.
@@ -91,6 +96,8 @@ Diagnóstico (variáveis de ambiente):
 - `tools/teste_jogo/perfil.py` amostra as threads e lista as funções quentes. Atenção: funções internas das DLLs aparecem com o nome da exportação mais próxima (`memcmp` pode ser `memcpy`).
 
 ## Como medir
+- **Piloto (26/12):** segue a linha contínua, freia antes das curvas e, nas bifurcações, prefere o caminho largo e sem rampa. Medidas de antes dessa data vêm do piloto antigo, mais lento: não comparar. `--rastro ARQ` grava o percurso para achar onde ele bate.
+- `CLASSE=2 CARRO=5` larga com o `Tiberius` Elite (o save de teste precisa de `liberar_pistas.py SAVE --carros`).
 - `tools/teste_jogo/medir.sh ritmo [PISTA] [SEGUNDOS] [opções]`: `piloto.py` corre seguindo a linha da IA e mostra os segundos ruins com a posição. Opções: `--nitro` (prêmio de manobra pelo caminho real), `--poderes`, `--manobras`, `--ritmo S`.
 - `tools/teste_jogo/medir.sh lento [PISTA] [SEGUNDOS] [opções]`: a mesma corrida com o piloto, e as funções quentes só nos segundos abaixo de 58,5 (`VPS=` muda o limite). No fim, lista as esperas de cada thread com quem as pediu.
 - `tools/teste_jogo/medir.sh pistas [N...]`: corrida curta e memória em cada pista; repetir o número repete a pista. `HEAP=1` grava no log quais tamanhos de bloco cresceram (`[heap+]`).
@@ -114,7 +121,7 @@ Build (nesta ordem): `cmake --build PS2Recomp/build --target ps2_runtime -j 8` e
 As 5 falhas são conhecidas: 3 `sceGsExecLoadImage`, `CT32 raster writes alias` e `IPU init executes its guest helper` (exige um endereço de outro jogo, removido de propósito).
 
 Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
-`git -C PS2Recomp add -N <arquivos novos>` e
+`git -C PS2Recomp add -N .` (sem isso, num clone novo o patch perde os arquivos que nós criamos) e
 `git -C PS2Recomp diff --binary --output=../patches/ps2recomp-5f8756a.patch`.
 
 ## Pendências menores
@@ -123,4 +130,3 @@ Depois de mexer em `PS2Recomp/` (pasta fora do git), atualizar o patch:
 - Pontos brancos no vidro do carro.
 - Carros sobrepostos na largada (`Tiberius`): não reavaliado depois da correção da física.
 - Uma foto durante um nitro saiu escura e com imagem dupla (`Flip Out`, volta 3); não se sabe se é o efeito do jogo.
-- Vibração: `scePadSetActDirect` só responde sucesso.

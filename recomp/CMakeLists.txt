@@ -120,4 +120,5 @@ if(RUNTIME_PS2X_ENABLE_FFMPEG)
     )
 endif()
 
-target_link_options(rumble_recomp PRIVATE -static)
+# -mwindows: sem janela de console; aberto pelo Explorer, o log vai para rumble_log.txt.
+target_link_options(rumble_recomp PRIVATE -static -mwindows)
