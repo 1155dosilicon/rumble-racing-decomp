@@ -1,7 +1,7 @@
 """Perfil das threads EE, GIF e GS so nos segundos lentos; chamado por medir.sh lento.
   python perfil_lento.py SEGUNDOS EXE LLVM_NM LOG [LIMITE]
 Amostras fora do executavel (espera, copia de memoria) levam '<-' e a funcao do jogo ou do runtime que as chamou.
-Cada linha [perf] do log fecha um segundo; as amostras dele so contam se ficou abaixo de LIMITE vsyncs/s."""
+Cada linha [perf] do log fecha um segundo; as amostras dele so contam se ficou abaixo de LIMITE imagens novas/s (game_fps)."""
 import ctypes as C,sys,time,re,subprocess,collections,bisect,struct
 from ctypes import wintypes as W
 sec,exe,nm,log=float(sys.argv[1]),*sys.argv[2:5]; LIMITE=float(sys.argv[5]) if len(sys.argv)>5 else 58.5
@@ -61,7 +61,7 @@ while time.time()<fim:
             C.c_uint32.from_address(ctx+0x30).value=0x10000B; k.GetThreadContext(x,ctx)
             rip=C.c_uint64.from_address(ctx+0xF8).value; w[q].append(rip if dentro(rip) else chamador(x)); k.ResumeThread(x)
         n+=1; time.sleep(0.002)
-        if n%15==0: resto+=fh.read(); m=re.findall(rb'guest_vps=([0-9.]+)[^\n]*\n',resto)
+        if n%15==0: resto+=fh.read(); m=re.findall(rb'game_fps=([0-9.]+)[^\n]*\n',resto)
     if not m: continue
     resto=resto[resto.rfind(b'\n')+1:]; dt=time.time()-t0; v=min(map(float,m))
     if v<LIMITE:
