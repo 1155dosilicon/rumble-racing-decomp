@@ -6,6 +6,24 @@ para C++ e ligado a um runtime que faz o papel do console. Não é um emulador d
 **Este repositório não contém o jogo.** Nenhum arquivo do disco, código gerado a partir dele ou save está aqui.
 É preciso ter a sua própria cópia do disco.
 
+| | | |
+|---|---|---|
+| ![Corrida](docs/imagens/corrida.jpg) | ![Menu](docs/imagens/menu.jpg) | ![Escolha do carro](docs/imagens/carros.jpg) |
+| ![Manobras](docs/imagens/manobras.jpg) | ![Dois jogadores](docs/imagens/dois_jogadores.jpg) | ![Duelo](docs/imagens/duelo.jpg) |
+
+## Como jogar (alpha 0.1)
+
+1. Baixe o instalador em [Releases](https://github.com/1155dosilicon/rumble-racing-decomp/releases).
+2. Escolha a imagem do seu disco (`.iso`, `.bin` ou `.cue`; USA, `SLUS-201.74`) e clique em **Instalar**.
+3. Espere a montagem (cerca de 3 minutos em um Xeon E3-1270 v2) e clique em **Jogar**.
+
+O instalador não traz o jogo: ele extrai o disco, traduz e compila tudo no seu PC. Precisa de Windows 10 (1903) ou
+11 de 64 bits, 2,5 GB livres durante a instalação (600 MB depois) e um processador com SSE4.1. Ele não tem
+assinatura digital, então o SmartScreen pode avisar: *Mais informações → Executar assim mesmo*.
+
+Achou um problema? Abra uma [issue](https://github.com/1155dosilicon/rumble-racing-decomp/issues) com a pista, o carro e o
+arquivo `rumble_log.txt` da pasta do jogo. Não envie a imagem do disco nem a pasta do jogo.
+
 ## Estado
 
 | | |
@@ -27,7 +45,7 @@ Precisa de Windows, Git Bash, Python 3, CMake 3.20+, Ninja e Clang (usado: 23.1.
 Todos os comandos partem da raiz do repositório.
 
 ```bash
-# 1. Arquivos do disco (imagem BIN em MODE2/2352) para disc/
+# 1. Arquivos do disco (imagem ISO ou BIN) para disc/
 python tools/extract_disc.py "Rumble Racing (USA).bin"
 
 # 2. PS2Recomp na versão usada, com as nossas mudanças
@@ -53,6 +71,9 @@ recomp/build/rumble_recomp.exe disc/SLUS_201.74
 
 # Opcional: pasta pronta em build/beta, que abre com dois cliques (uso próprio, não distribuir)
 bash tools/montar_beta.sh
+
+# Opcional: instalador para distribuir (sem nada do jogo), em build/instalador
+python tools/instalador/montar_instalador.py 0.1.0-alpha
 ```
 
 ## Pastas
@@ -61,7 +82,7 @@ bash tools/montar_beta.sh
 |---|---|
 | `recomp/` | configuração da recompilação e desvios próprios do jogo |
 | `patches/` | nossas mudanças no PS2Recomp (som, vídeo, GS, VU1, agendador) |
-| `tools/` | extração do disco, recompilador do VU1, testes; `tools/teste_jogo/` dirige e mede o jogo sozinho |
+| `tools/` | extração do disco, recompilador do VU1, testes; `tools/teste_jogo/` dirige e mede o jogo sozinho; `tools/instalador/` faz o instalador |
 | `docs/` | [estado atual](docs/ESTADO.md), [histórico das correções](docs/HISTORICO.md), [plano](docs/PLANO_RECOMP.md) |
 | `src/`, `include/`, `config/`, `pilot/`, `progresso/`, `docs/decomp/` | decompilação antiga, com bytes idênticos: 700 de 1.641 funções; pausada, usada como referência |
 

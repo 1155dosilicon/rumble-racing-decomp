@@ -1,0 +1,23 @@
+RUMBLE RACING NO PC - ALPHA 0.1
+
+Abra "Rumble Racing.exe". F11 liga e desliga a tela cheia.
+Controles de Xbox (XInput) funcionam. Sem controle, use o teclado:
+
+  Setas ou WASD ... direcional       X ou Espaco ... X (acelerar, confirmar)
+  C ou Esc ........ circulo          Z ou Num 0 .... quadrado
+  V ou Num 1 ...... triangulo (voltar nos menus)
+  Q / E ........... L1 / R1          Shift esq. / dir. ... L2 / R2
+  Enter ........... Start            Tab ................. Select
+
+Salvar: Game Options > Load and Save > Memory Card (PS2) > Save. O save fica em disc\mc0.
+Desinstalar: apague esta pasta e o atalho. Guarde disc\mc0 se quiser manter o save.
+
+ACHOU UM PROBLEMA?
+https://github.com/1155dosilicon/rumble-racing-decomp/issues
+Conte o que aconteceu, a pista e o carro, e anexe rumble_log.txt antes de abrir o jogo de novo.
+Nao envie a pasta do jogo, a imagem do disco nem os arquivos de disc\.
+
+Esta pasta foi montada a partir do seu disco e e so para o seu uso: nao distribua.
+Codigo-fonte (GPL-3.0): https://github.com/1155dosilicon/rumble-racing-decomp (tag v0.1.0-alpha).
+Licencas do que vem junto: pasta licencas. Rumble Racing pertence a Electronic Arts, que nao tem
+relacao com este projeto.

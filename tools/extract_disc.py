@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extrai todos os arquivos de uma imagem BIN (somente leitura).
+"""Extrai todos os arquivos de uma imagem BIN ou ISO (somente leitura).
 
 Uso: python3 tools/extract_disc.py "/caminho/Rumble Racing (USA).bin"
 Saida em disc/ (fora do git): os arquivos do disco, file_list.txt e SLUS_201.74.rom, a imagem plana carregada em 0x100000.
@@ -11,18 +11,25 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "disc"
-SECTOR, DATA_OFFSET = 2352, 24  # MODE2/2352, conforme o .cue
+# Tamanho do setor e onde comecam os dados nele: ISO comum, BIN de CD (MODE2 e MODE1) e BIN sem sincronismo.
+FORMATS = ((2048, 0), (2352, 24), (2352, 16), (2336, 8))
 
 
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     img = open(sys.argv[1], "rb")
+    for sector, data_offset in FORMATS:
+        img.seek(16 * sector + data_offset)
+        if img.read(6) == b"\1CD001":
+            break
+    else:
+        sys.exit("a imagem nao e uma ISO nem um BIN de CD de PS2")
 
     def read(lba, size):
         out = bytearray()
         while size > 0:
-            img.seek(lba * SECTOR + DATA_OFFSET)
+            img.seek(lba * sector + data_offset)
             chunk = img.read(min(2048, size))
             if not chunk:
                 raise SystemExit(f"fim inesperado da imagem no setor {lba}")
@@ -32,9 +39,6 @@ def main():
         return bytes(out)
 
     pvd = read(16, 2048)
-    if pvd[1:6] != b"CD001":
-        sys.exit("a imagem nao e ISO9660 em MODE2/2352")
-
     files = []
 
     def walk(lba, length, prefix):

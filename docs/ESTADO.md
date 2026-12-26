@@ -11,6 +11,7 @@ O caminho ativo é a recompilação estática. A decompilação antiga está pau
 - Vídeos `.FLM` tocam com som (Correção #24); ver "Vídeos".
 - Sem reverb. Vibração por XInput (`ps2_rumble.cpp`): o jogo manda os comandos (`PS2X_RUMBLE_TRACE=1` mostra), falta conferir num controle físico.
 - **Beta (26/12):** `tools/montar_beta.sh` monta `build/beta`, que abre com dois cliques (F11: tela cheia; log em `rumble_log.txt`). Só para uso próprio.
+- **Alpha 0.1 (26/12):** `tools/instalador/montar_instalador.py` faz o instalador público (81 MB). O `.exe` do jogo contém código traduzido dele e não pode ser distribuído; por isso o instalador leva um Clang reduzido, o tradutor e o runtime, e monta o jogo no PC do testador a partir da imagem dele (151 s aqui). O empacotador aborta se achar arquivo do jogo ou caminho pessoal. Teste sem janela: `instalador.exe /auto IMAGEM PASTA` (pelo PowerShell; o Git Bash estraga o `/auto`).
 - **Tela cheia:** a janela é 1 pixel mais alta que o monitor de propósito. No tamanho exato (`ToggleBorderlessWindowed` da raylib), o driver AMD caiu para 1,4 quadro/s.
 
 ## Ao retomar
