@@ -37,6 +37,11 @@ montar() {
     (cd "$BUILD" && "$cxx" "@$(cygpath -m "$JOGO/link.rsp")")
     "$cxx" -O2 -std=gnu++20 -msse4.1 -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" "$(cygpath -m "$AQUI/gs_replay.cpp")" \
         "$(cygpath -m "$RAIZ/PS2Recomp/build/ps2xRuntime/libps2_runtime.a")" -o "$(cygpath -m "$JOGO/gs_replay.exe")"
+    local glfw="$RAIZ/PS2Recomp/build/_deps"
+    "$cxx" -O2 -std=gnu++20 -msse4.1 -static -I"$(cygpath -m "$RAIZ/PS2Recomp/ps2xRuntime/include")" \
+        -I"$(cygpath -m "$glfw/raylib-src/src/external/glfw/include")" "$(cygpath -m "$AQUI/gs_gpu_replay.cpp")" \
+        "$(cygpath -m "$RAIZ/PS2Recomp/build/ps2xRuntime/libps2_runtime.a")" "$(cygpath -m "$glfw/raylib-build/raylib/libraylib.a")" \
+        -lopengl32 -lgdi32 -lwinmm -o "$(cygpath -m "$JOGO/gs_gpu_replay.exe")"
     cp -u "$BUILD"/*.dll "$JOGO/" 2> /dev/null || true # FFmpeg
     ls -la "$EXE"
 }

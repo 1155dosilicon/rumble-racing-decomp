@@ -911,14 +911,15 @@ index bd22f51..46eabf6 100644
      std::cout << "ps2xIOP import tests passed\n";
      return 0;
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..327c7ed 100644
+index 1d95b1f..d309902 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -384,10 +384,12 @@ add_library(ps2_runtime STATIC
+@@ -384,10 +384,13 @@ add_library(ps2_runtime STATIC
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
 +    src/lib/gs/gs_record.cpp
++    src/lib/gs/gs_gpu_raster.cpp
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
@@ -927,7 +928,7 @@ index 1d95b1f..327c7ed 100644
      src/lib/ps2_rom_device.cpp
      src/lib/ps2_vfs.cpp
      src/lib/ps2_runtime.cpp
-@@ -395,6 +397,7 @@ add_library(ps2_runtime STATIC
+@@ -395,6 +398,7 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -1114,10 +1115,18 @@ index 3f00d01..007c6f5 100644
      virtual uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const = 0;
      virtual void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value) = 0;
 diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
-index f7274a9..f1ffb81 100644
+index f7274a9..10ab883 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
-@@ -40,6 +40,10 @@ public:
+@@ -16,6 +16,7 @@
+ #include <vector>
+ 
+ struct GSRegisters;
++class GSGpuRaster;
+ 
+ class GSCpuBackend final : public GSRasterBackend
+ {
+@@ -40,6 +41,10 @@ public:
      void Initialize(uint8_t *vram, uint32_t vramSize) override;
      void Reset() override;
  
@@ -1128,7 +1137,7 @@ index f7274a9..f1ffb81 100644
      void Submit(const GSPrimitiveBatch &batch) override;
      void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) override;
      void BeginTransfer(const GSTransferCommand &command) override;
-@@ -58,12 +62,17 @@ public:
+@@ -58,12 +63,21 @@ public:
      void SnapshotVram(std::vector<uint8_t> &out) const override;
      GSTransferSnapshot GetTransferSnapshot() const override;
  
@@ -1136,7 +1145,11 @@ index f7274a9..f1ffb81 100644
 +    // from, to path. Replay draws such a file on its own, so changes to the rasterizer can be timed and compared.
 +    static void RequestRecording(const char *path, uint32_t vblanks);
 +    // Milliseconds per pass go to milliseconds; the result hashes local memory at every vblank.
-+    static uint64_t Replay(const char *path, uint32_t threads, uint32_t passes, std::vector<double> &milliseconds, uint32_t &vblanks);
++    // With gpu, batches are drawn there. frames receives local memory at each vblank of the first pass, and
++    // gpuMilliseconds the GPU's own time for each of the others.
++    static uint64_t Replay(const char *path, uint32_t threads, uint32_t passes, std::vector<double> &milliseconds, uint32_t &vblanks,
++                           GSGpuRaster *gpu = nullptr, std::vector<std::vector<uint8_t>> *frames = nullptr,
++                           std::vector<double> *gpuMilliseconds = nullptr);
 +
  private:
      struct Command
@@ -1147,7 +1160,7 @@ index f7274a9..f1ffb81 100644
              LoadClut,
              BeginTransfer,
              UploadImage,
-@@ -71,9 +80,9 @@ private:
+@@ -71,9 +85,9 @@ private:
              ClearFramebuffer,
              WriteVram,
              CaptureFrame,
@@ -1159,7 +1172,7 @@ index f7274a9..f1ffb81 100644
          GSTex0Reg tex0{};
          GSTexClutReg texclut{};
          GSTransferCommand transfer{};
-@@ -81,16 +90,69 @@ private:
+@@ -81,16 +95,69 @@ private:
          uint32_t args[6]{};
          GSPresentationRequest display{};
          std::vector<uint8_t> data;
@@ -1229,7 +1242,7 @@ index f7274a9..f1ffb81 100644
      void LoadClutNow(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
      void BeginTransferNow(const GSTransferCommand &command);
      void UploadImageNow(const uint8_t *data, uint32_t sizeBytes);
-@@ -118,6 +180,8 @@ private:
+@@ -118,6 +185,8 @@ private:
          int y = -1;
          int x = -1;
          bool sampled = false;
@@ -1238,7 +1251,7 @@ index f7274a9..f1ffb81 100644
      };
      // A word a tracked batch overwrote in a page it also samples, with the pixel that overwrote it.
      struct UndoEntry
-@@ -164,6 +228,8 @@ private:
+@@ -164,6 +233,8 @@ private:
          int rowBegin = std::numeric_limits<int>::min();
          int rowEnd = std::numeric_limits<int>::max();
          GSMem::TexturePageCache *cache = nullptr;
@@ -1247,7 +1260,7 @@ index f7274a9..f1ffb81 100644
          RasterTrace *trace = nullptr;
          uint32_t primitive = 0;
          // The palette as it was when a queued primitive was submitted; null uses the current CLUT.
-@@ -202,8 +268,37 @@ private:
+@@ -202,8 +273,37 @@ private:
                  trace->y = y;
                  trace->x = x;
                  trace->sampled = true;
@@ -1285,7 +1298,7 @@ index f7274a9..f1ffb81 100644
      };
      class RasterWorkers;
      // Estimated pixels per group of 8 rows, which is the unit row ranges are split at.
-@@ -214,29 +309,104 @@ private:
+@@ -214,29 +314,110 @@ private:
          int begin = 0;
          int end = 0;
      };
@@ -1387,6 +1400,12 @@ index f7274a9..f1ffb81 100644
      void FinishTracked();
      void FinishUntracked();
      void ClearPendingUnlocked();
++    // Prototype of drawing on the GPU, which then holds the current copy of some pages of local memory.
++    void DrawPendingOnGpu();
++    void DrawAloneOnGpu(const PrimitiveRef &batch);
++    void GpuBeforeTransfer();
++    GSGpuRaster *m_gpu = nullptr;
++    bool m_gpuCaptures = true; // whether a vblank brings local memory back to the CPU
      uint32_t RasterParticipants() const;
 -    void DrawSprite(const GSPrimitiveBatch &batch, const RasterContext &raster);
 -    void DrawTriangle(const GSPrimitiveBatch &batch, const RasterContext &raster);
@@ -1397,7 +1416,7 @@ index f7274a9..f1ffb81 100644
      // Per-primitive register decoding hoisted out of the per-pixel path.
      struct PixelPipeline;
      // A wrapped texel coordinate along one axis (plus its neighbour and weight when filtering).
-@@ -342,10 +512,10 @@ private:
+@@ -342,10 +523,10 @@ private:
  
      // Primitives that touch disjoint memory from each other's texture reads are batched and rasterized by
      // row bands on worker threads; anything that reads or writes VRAM otherwise flushes the batch first.
@@ -1410,7 +1429,7 @@ index f7274a9..f1ffb81 100644
      // Rows each queued primitive can draw (inclusive, padded), so bands skip the others cheaply.
      std::vector<RowRange> m_pendingRows;
      uint64_t m_pendingClutGeneration = UINT64_MAX;
-@@ -363,8 +533,18 @@ private:
+@@ -363,8 +544,18 @@ private:
      // A tracked batch samples pages it also draws (top bytes under RGB24/Z24 writes only), so it records
      // reads and overwritten words to leave the texture page cache exactly as a serial draw would.
      bool m_pendingTracked = false;
@@ -1429,7 +1448,7 @@ index f7274a9..f1ffb81 100644
      uint64_t m_pendingSpanKey = 0;
      uint64_t m_pendingTargetKey = 0;
      uint64_t m_pendingPixels = 0;
-@@ -376,10 +556,15 @@ private:
+@@ -376,10 +567,15 @@ private:
      mutable std::mutex m_queueMutex;
      mutable std::condition_variable m_queueReady;
      mutable std::condition_variable m_queueProgress;
@@ -1446,7 +1465,7 @@ index f7274a9..f1ffb81 100644
      const GSRegisters *m_displayRegs = nullptr;
      uint64_t m_lastQueuedVSync = 0;
      // Written by the GS thread at each vblank in the stream, read by presentation.
-@@ -393,6 +578,8 @@ private:
+@@ -393,6 +589,8 @@ private:
      std::vector<std::vector<UndoEntry>> m_undoLogs;
      // One texture page cache per band, kept between batches: each holds an 8 KB page copy.
      std::vector<GSMem::TexturePageCache> m_bandCaches;
@@ -1455,7 +1474,7 @@ index f7274a9..f1ffb81 100644
      // The batch the workers are drawing, moved out of the pending state so the next one can queue.
      struct InFlight
      {
-@@ -400,15 +587,18 @@ private:
+@@ -400,15 +598,18 @@ private:
          bool tracked = false;
          // Already drawn as one band on the launching thread: nothing to wait for.
          bool inlineBand = false;
@@ -1606,6 +1625,67 @@ index 4c3f641..e92e7e1 100644
  };
  
  #endif
+diff --git a/ps2xRuntime/include/runtime/gs/gs_gpu_raster.h b/ps2xRuntime/include/runtime/gs/gs_gpu_raster.h
+new file mode 100644
+index 0000000..407a72a
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/gs/gs_gpu_raster.h
+@@ -0,0 +1,55 @@
++#pragma once
++
++#include "runtime/gs/gs_types.h"
++
++#include <array>
++#include <bitset>
++#include <memory>
++#include <string>
++#include <vector>
++
++// Prototype: draws the batches GSCpuBackend gathers with an OpenGL 4.5 compute shader. Local memory lives in one
++// buffer on the GPU, laid out as the GS lays it out, so a texture that is also a frame buffer needs no special case.
++// Every call must come from the thread whose OpenGL context was current in Create. Abstract, so that the backend
++// can be linked without OpenGL.
++class GSGpuRaster
++{
++public:
++    using Pages = std::bitset<512>;
++    struct Primitive
++    {
++        const GSVertex *vertices;
++        uint32_t state;
++        int32_t clut;
++    };
++    struct Batch
++    {
++        std::vector<Primitive> prims;
++        std::vector<const GSDrawState *> states; // all with the same frame and depth buffers
++        const std::array<uint32_t, 256> *cluts = nullptr;
++        size_t clutCount = 0;
++        Pages reads;    // texture pages
++        Pages writes;   // frame and depth pages
++        bool snapshot = false; // sample memory as it was before the batch
++    };
++    struct Stats
++    {
++        uint64_t batches = 0, prims = 0, tiles = 0, tilePrims = 0, uploadedPages = 0, readPages = 0, readbacks = 0;
++    };
++
++    static std::unique_ptr<GSGpuRaster> Create(std::string &error);
++    virtual ~GSGpuRaster() = default;
++
++    virtual bool Supports(const GSDrawState &state) const = 0;
++    // Local memory as the CPU sees it; the GPU copy starts out stale.
++    virtual void Attach(uint8_t *vram) = 0;
++    virtual void Draw(const Batch &batch) = 0;
++    // Before the CPU reads pages, or writes them (which also makes the GPU's copy stale).
++    virtual void CpuReads(const Pages &pages) = 0;
++    virtual void CpuWrites(const Pages &pages) = 0;
++    virtual void Flush() = 0;
++    virtual void Finish() = 0;
++    // GPU time of the dispatches since the last call, in milliseconds. Waits for them.
++    virtual double TakeGpuMilliseconds() = 0;
++    Stats stats;
++};
 diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h b/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
 index 7397a14..ce8a0f7 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
@@ -3586,10 +3666,16 @@ index 401e53e..d6c2f8f 100644
          const uint32_t ret = runtime
                                   ? runtime->guestHeapLimit()
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f42ccda..04c8c91 100644
+index f42ccda..e34de13 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-@@ -10,11 +10,15 @@
+@@ -1,4 +1,5 @@
+ #include "runtime/gs/gs_cpu_backend.h"
++#include "runtime/gs/gs_gpu_raster.h"
+ #include "ThreadNaming.h"
+ #include "runtime/gs/ps2_gs_common.h"
+ #include "runtime/gs/ps2_gs_psmct16.h"
+@@ -10,11 +11,15 @@
  #include "ps2_log.h"
  #include <atomic>
  #include <algorithm>
@@ -3605,7 +3691,7 @@ index f42ccda..04c8c91 100644
  #include <condition_variable>
  #include <functional>
  #include <thread>
-@@ -25,6 +29,13 @@
+@@ -25,6 +30,13 @@
  #include <iostream>
  #include <stdexcept>
  
@@ -3619,7 +3705,7 @@ index f42ccda..04c8c91 100644
  using namespace GSInternal;
  
  namespace
-@@ -527,6 +538,33 @@ namespace
+@@ -527,6 +539,33 @@ namespace
      // lerpChannel for all four channels at once. Only for weights in [0, 1], where every intermediate stays
      // within the channels' range and the vector rounding (fused multiply-adds, then round half away from
      // zero) gives what the scalar code computes.
@@ -3653,7 +3739,7 @@ index f42ccda..04c8c91 100644
      uint32_t lerpTexels(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, float fx, float fy)
      {
  #if defined(__ARM_NEON)
-@@ -544,13 +582,12 @@ namespace
+@@ -544,13 +583,12 @@ namespace
          const uint32x4_t rounded = vreinterpretq_u32_s32(vcvtaq_s32_f32(vfmaq_n_f32(top, vsubq_f32(bottom, top), fy)));
          const uint8x8_t packed = vmovn_u16(vcombine_u16(vmovn_u32(rounded), vdup_n_u16(0)));
          return vget_lane_u32(vreinterpret_u32_u8(packed), 0);
@@ -3672,7 +3758,7 @@ index f42ccda..04c8c91 100644
  #endif
      }
  }
-@@ -682,7 +719,9 @@ namespace
+@@ -682,7 +720,9 @@ namespace
  }
  
  GSCpuBackend::GSCpuBackend()
@@ -3682,7 +3768,7 @@ index f42ccda..04c8c91 100644
      using namespace GSMem;
      static std::once_flag lookupTablesOnce;
      std::call_once(lookupTablesOnce, []()
-@@ -753,216 +792,1602 @@ GSCpuBackend::GSCpuBackend()
+@@ -753,216 +793,1602 @@ GSCpuBackend::GSCpuBackend()
  }
  
  
@@ -4345,7 +4431,6 @@ index f42ccda..04c8c91 100644
 -                return hi;
 -            return static_cast<int>(pixel);
 -        };
--        const int ofx = static_cast<int>(ctx.xyoffset.ofx >> 4);
 +            const __m128i bits = _mm_and_si128(writesDepth, t.depthWrite);
 +            storeGroup(depthPixels, _mm_or_si128(_mm_andnot_si128(bits, storedDepth), _mm_and_si128(depth, bits)));
 +        }
@@ -5398,7 +5483,7 @@ index f42ccda..04c8c91 100644
 +                return hi;
 +            return static_cast<int>(pixel);
 +        };
-+        const int ofx = static_cast<int>(ctx.xyoffset.ofx >> 4);
+         const int ofx = static_cast<int>(ctx.xyoffset.ofx >> 4);
          const int ofy = static_cast<int>(ctx.xyoffset.ofy >> 4);
          const int sx0 = static_cast<int>(ctx.scissor.x0), sx1 = static_cast<int>(ctx.scissor.x1);
          const int sy0 = static_cast<int>(ctx.scissor.y0), sy1 = static_cast<int>(ctx.scissor.y1);
@@ -5434,7 +5519,7 @@ index f42ccda..04c8c91 100644
          if (std::isnan(minX) || std::isnan(maxX) || std::isnan(minY) || std::isnan(maxY))
              return {sx0, sy0, sx1, sy1};
          if (maxX - ofx < sx0 || minX - ofx > sx1 + 1 || maxY - ofy < sy0 || minY - ofy > sy1 + 1)
-@@ -1054,9 +2479,196 @@ uint32_t GSCpuBackend::RasterParticipants() const
+@@ -1054,9 +2480,201 @@ uint32_t GSCpuBackend::RasterParticipants() const
      return m_rasterParticipants != 0u ? m_rasterParticipants : defaultRasterParticipants();
  }
  
@@ -5499,11 +5584,16 @@ index f42ccda..04c8c91 100644
 +    if (m_pending.empty() || (indexed && m_pendingClutGeneration != m_clutGeneration) ||
 +        (!sameState && std::memcmp(&m_pendingStates->back().state, &state, sizeof(state)) != 0))
 +    {
-+        if (!QueueState(state, indexed) && !(fromSnapshot = QueueFeedback(batch)))
++        if (!QueueState(state, indexed) && (m_gpu || !(fromSnapshot = QueueFeedback(batch))))
 +        {
 +            GSStatTimer timer(kTimeAlone);
 +            if (gsStatsEnabled())
 +                gsStats().alonePrims.fetch_add(1u, std::memory_order_relaxed);
++            if (m_gpu)
++            {
++                DrawAloneOnGpu(batch);
++                return;
++            }
 +            DrawPrimitive(batch);
 +            return;
 +        }
@@ -5632,7 +5722,7 @@ index f42ccda..04c8c91 100644
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
      const uint32_t maxY = ctx.scissor.y1;
-@@ -1076,23 +2688,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1076,23 +2694,26 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      const bool topReader = texture.count != 0u && readsTopByteOnly(ctx.tex0.psm);
      const PageSpan frameTop = keepsTopByte(ctx.frame.psm) ? PageSpan{} : frame;
      const PageSpan depthTop = keepsTopByte(ctx.zbuf.psm) ? PageSpan{} : depth;
@@ -5666,7 +5756,7 @@ index f42ccda..04c8c91 100644
      // Tracked batches log overwritten words through direct target addressing, and rely on every
      // primitive reading a texel before writing a pixel and on all of them writing the same pages.
      const bool samplesEveryPixel = state.prim.type == GS_PRIM_SPRITE || state.prim.type == GS_PRIM_TRIANGLE ||
-@@ -1101,11 +2716,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1101,11 +2722,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      if (selfAlias && !trackable)
      {
          FlushPendingUnlocked(FlushReason::DrawAlone);
@@ -5679,7 +5769,7 @@ index f42ccda..04c8c91 100644
      }
  
      // Every queued primitive must address colour and depth the same way, so a pixel's bytes stay on the
-@@ -1176,8 +2787,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1176,8 +2793,7 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
      markPages(m_pendingTexturePages, texture);
      if (!topReader)
          markPages(m_pendingFullTexturePages, texture);
@@ -5689,7 +5779,7 @@ index f42ccda..04c8c91 100644
      {
          const uint64_t clutKey = (static_cast<uint64_t>(ctx.tex0.cpsm) << 0u) | (static_cast<uint64_t>(ctx.tex0.csm) << 8u) |
                                   (static_cast<uint64_t>(ctx.tex0.csa) << 16u) | (static_cast<uint64_t>(ctx.tex0.psm) << 24u) |
-@@ -1190,24 +2800,184 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
+@@ -1190,24 +2806,184 @@ void GSCpuBackend::QueuePrimitive(const GSPrimitiveBatch &batch)
              m_pendingClutGeneration = m_clutGeneration;
              m_pendingClutKey = clutKey;
          }
@@ -5885,7 +5975,7 @@ index f42ccda..04c8c91 100644
      m_pendingRows.clear();
      m_pendingClutGeneration = UINT64_MAX;
      m_pendingClutReadIndex = 0u;
-@@ -1218,6 +2988,8 @@ void GSCpuBackend::ClearPendingUnlocked()
+@@ -1218,6 +2994,8 @@ void GSCpuBackend::ClearPendingUnlocked()
      m_pendingFullTexturePages.reset();
      m_pendingTopWritePages.reset();
      m_pendingTracked = false;
@@ -5894,7 +5984,7 @@ index f42ccda..04c8c91 100644
      m_pendingTrackable = true;
      m_pendingPixels = 0u;
      m_pendingRowWeights.fill(0u);
-@@ -1254,7 +3026,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
+@@ -1254,7 +3032,7 @@ void GSCpuBackend::WaitInFlightUnlocked()
      for (uint32_t i = 0; i < f.bandStats.size(); ++i)
      {
          AddRasterStats(f.bandStats[i]);
@@ -5903,7 +5993,17 @@ index f42ccda..04c8c91 100644
              gsStats().undoEntries.fetch_add(m_undoLogs[i].size(), std::memory_order_relaxed);
      }
      if (f.tracked)
-@@ -1273,31 +3045,21 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1269,35 +3047,31 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+     WaitInFlightUnlocked();
+     if (m_pending.empty())
+         return;
++    if (m_gpu)
++    {
++        DrawPendingOnGpu();
++        ClearPendingUnlocked();
++        return;
++    }
+     const bool statsEnabled = gsStatsEnabled();
      if (statsEnabled)
          gsStats().flushes[static_cast<size_t>(reason)].fetch_add(1u, std::memory_order_relaxed);
  
@@ -5919,16 +6019,16 @@ index f42ccda..04c8c91 100644
 -        parallel = true;
 -    }
 -    else if (parallel && m_pendingTracked)
+-    {
+-        parallel = false;
+-    }
+-    else if (parallel && !m_texturePageCache.LivePage(livePage) && m_texturePageCache.CachedPage(livePage))
 +    // Bands read texture pages in place, which matches the cached page only while VRAM still holds the bytes
 +    // it was loaded with; otherwise the batch is drawn serially through the cache.
 +    bool banded = m_texturePageCache.MatchesVram(m_vram);
 +    m_pendingTail = {};
 +    if (banded && m_pendingTracked)
      {
--        parallel = false;
--    }
--    else if (parallel && !m_texturePageCache.LivePage(livePage) && m_texturePageCache.CachedPage(livePage))
--    {
 -        // Workers read pages in place, which matches a copied page only if VRAM still holds the same bytes.
 -        if (!m_texturePageCache.MatchesVram(m_vram))
 -            parallel = false;
@@ -5947,7 +6047,7 @@ index f42ccda..04c8c91 100644
      if (statsEnabled)
      {
          GSStatCounters &stats = gsStats();
-@@ -1306,17 +3068,16 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+@@ -1306,19 +3080,103 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
          stats.batchPixels[kind].fetch_add(m_pendingPixels, std::memory_order_relaxed);
      }
      GSStatTimer timer(kind == 0 ? kTimeTracked : kind == 1 ? kTimeUntracked : kTimeSerialBatch);
@@ -5965,13 +6065,102 @@ index f42ccda..04c8c91 100644
 -            const int32_t clutIndex = m_pendingClutIndex[i];
 -            DrawPrimitive(m_pending[i], clutIndex >= 0 ? m_pendingCluts[static_cast<size_t>(clutIndex)].data() : nullptr);
 -        }
+-    }
+-    ClearPendingUnlocked();
 +        for (const BatchPrimitive &prim : m_pending)
 +            DrawPrimitive({prim.vertices.data(), prim.vertexCount, (*m_pendingStates)[prim.state].state},
 +                          prim.clut >= 0 ? m_pendingCluts[static_cast<size_t>(prim.clut)].data() : nullptr);
-     }
-     ClearPendingUnlocked();
++    }
++    ClearPendingUnlocked();
++}
++
++void GSCpuBackend::DrawPendingOnGpu()
++{
++    bool supported = true;
++    GSGpuRaster::Batch batch;
++    for (const BatchState &state : *m_pendingStates)
++    {
++        supported = supported && m_gpu->Supports(state.state);
++        batch.states.push_back(&state.state);
++    }
++    if (!supported)
++    {
++        m_gpu->CpuReads(m_pendingTexturePages);
++        m_gpu->CpuWrites(m_pendingWritePages);
++        for (const BatchPrimitive &prim : m_pending)
++            DrawPrimitive({prim.vertices.data(), prim.vertexCount, (*m_pendingStates)[prim.state].state},
++                          prim.clut >= 0 ? m_pendingCluts[static_cast<size_t>(prim.clut)].data() : nullptr);
++        m_texturePageCache.Invalidate();
++        return;
++    }
++    batch.prims.reserve(m_pending.size());
++    for (const BatchPrimitive &prim : m_pending)
++        batch.prims.push_back({prim.vertices.data(), prim.state, prim.clut});
++    batch.cluts = m_pendingCluts.data();
++    batch.clutCount = m_pendingCluts.size();
++    batch.reads = m_pendingTexturePages;
++    batch.writes = m_pendingWritePages;
++    m_gpu->Draw(batch);
++}
++
++void GSCpuBackend::DrawAloneOnGpu(const PrimitiveRef &primitive)
++{
++    const GSDrawState &state = primitive.state;
++    const auto &ctx = state.context;
++    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
++    GSGpuRaster::Batch batch;
++    markPages(batch.writes, pageSpan(GSInternal::framePageBaseToBlock(ctx.frame.fbp), fbw, ctx.frame.psm, 0u, 0u, ctx.scissor.x1, ctx.scissor.y1));
++    markPages(batch.writes, pageSpan(GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), fbw, ctx.zbuf.psm, 0u, 0u, ctx.scissor.x1, ctx.scissor.y1));
++    std::array<uint32_t, 256> clut;
++    const bool indexed = state.prim.tme && (isFourBitIndexedPsm(ctx.tex0.psm) || isEightBitIndexedPsm(ctx.tex0.psm));
++    if (state.prim.tme)
++    {
++        const uint32_t extentU = (ctx.clamp & 0x2u) != 0u ? 1024u : std::max<uint32_t>(state.textureWidth, 1u);
++        const uint32_t extentV = ((ctx.clamp >> 2) & 0x2u) != 0u ? 1024u : std::max<uint32_t>(state.textureHeight, 1u);
++        markPages(batch.reads, pageSpan(ctx.tex0.tbp0, ctx.tex0.tbw, ctx.tex0.psm, 0u, 0u, extentU - 1u, extentV - 1u));
++    }
++    if (!m_gpu->Supports(state))
++    {
++        m_gpu->CpuReads(batch.reads);
++        m_gpu->CpuWrites(batch.writes);
++        DrawPrimitive(primitive);
++        m_texturePageCache.Invalidate();
++        return;
++    }
++    if (indexed)
++    {
++        ExpandClut(state, clut.data());
++        batch.cluts = &clut;
++        batch.clutCount = 1u;
++    }
++    batch.states.push_back(&state);
++    batch.prims.push_back({primitive.vertices, 0u, indexed ? 0 : -1});
++    batch.snapshot = (batch.reads & batch.writes).any();
++    m_gpu->Draw(batch);
++}
++
++void GSCpuBackend::GpuBeforeTransfer()
++{
++    // Whole rows of pages; a transfer that wraps around its buffer's width stays within them.
++    const auto &blit = m_transfer.bitbltbuf;
++    const auto &size = m_transfer.trxreg;
++    if (size.rrw == 0u || size.rrh == 0u)
++        return;
++    const auto pages = [&](uint32_t base, uint32_t width, uint32_t psm, uint32_t x, uint32_t y)
++    {
++        width = std::max(width, 1u);
++        std::bitset<512> mask;
++        markPages(mask, pageSpan(base, width, psm, 0u, y, std::max(x + size.rrw, width * 64u) - 1u, y + size.rrh - 1u));
++        return mask;
++    };
++    if (m_transferState.direction != 0u)
++        m_gpu->CpuReads(pages(blit.sbp, blit.sbw, blit.spsm, m_transfer.trxpos.ssax, m_transfer.trxpos.ssay));
++    if (m_transferState.direction != 1u)
++        m_gpu->CpuWrites(pages(blit.dbp, blit.dbw, blit.dpsm, m_transfer.trxpos.dsax, m_transfer.trxpos.dsay));
  }
-@@ -1335,17 +3096,46 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+ 
+ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1335,17 +3193,46 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
  
      if (!inlineBand && (!m_workers || m_workers->participants() != RasterParticipants()))
          m_workers = std::make_unique<RasterWorkers>(RasterParticipants());
@@ -6023,7 +6212,7 @@ index f42ccda..04c8c91 100644
      {
          if (m_undoLogs.size() < bands)
              m_undoLogs.resize(bands);
-@@ -1360,7 +3150,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+@@ -1360,7 +3247,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
      // The batch leaves the pending state, which the caller refills while the workers draw this one.
      f.prims.swap(m_pending);
      f.cluts.swap(m_pendingCluts);
@@ -6032,7 +6221,7 @@ index f42ccda..04c8c91 100644
      f.primRows.swap(m_pendingRows);
      f.clutReadIndex = m_pendingClutReadIndex;
      f.next.store(0u, std::memory_order_relaxed);
-@@ -1386,7 +3176,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1386,7 +3273,11 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
      raster.rowEnd = f.bands[index].end;
      raster.cache = &m_bandCaches[index];
      raster.batched = true;
@@ -6045,7 +6234,7 @@ index f42ccda..04c8c91 100644
      {
          raster.trackReads = true;
          raster.undo = &m_undoLogs[index];
-@@ -1397,15 +3191,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
+@@ -1397,15 +3288,25 @@ void GSCpuBackend::RasterizeInFlightBand(uint32_t index)
          raster.trace = const_cast<RasterTrace *>(&f.traces[index]);
      }
      raster.stats = f.bandStats.empty() ? nullptr : const_cast<RasterStats *>(&f.bandStats[index]);
@@ -6075,7 +6264,7 @@ index f42ccda..04c8c91 100644
      }
  }
  
-@@ -1416,6 +3220,19 @@ void GSCpuBackend::FinishTracked()
+@@ -1416,6 +3317,19 @@ void GSCpuBackend::FinishTracked()
      // cache: it copies a drawn-over page when loading it, so the page it ends on can hold words as they
      // were mid-batch.
      const InFlight &f = m_inflight;
@@ -6095,7 +6284,7 @@ index f42ccda..04c8c91 100644
      const std::vector<GSMem::TexturePageCache> &caches = m_bandCaches;
      const uint32_t bands = static_cast<uint32_t>(f.bands.size());
      const std::bitset<512> &kept = f.kept;
-@@ -1517,17 +3334,134 @@ void GSCpuBackend::FinishUntracked()
+@@ -1517,17 +3431,134 @@ void GSCpuBackend::FinishUntracked()
              best = static_cast<int>(i);
      }
      uint32_t lastPage = 0u;
@@ -6234,7 +6423,7 @@ index f42ccda..04c8c91 100644
  }
  
  void GSCpuBackend::SetAsync(bool enabled)
-@@ -1556,47 +3490,146 @@ void GSCpuBackend::SetAsync(bool enabled)
+@@ -1556,47 +3587,146 @@ void GSCpuBackend::SetAsync(bool enabled)
  
  void GSCpuBackend::SetDisplayRegisters(const GSRegisters *regs)
  {
@@ -6403,7 +6592,7 @@ index f42ccda..04c8c91 100644
      std::unique_lock<std::mutex> lock(m_queueMutex);
      const uint64_t target = m_queueSubmitted;
      m_queueProgress.wait(lock, [this, target]() { return m_queueCompleted >= target; });
-@@ -1605,55 +3638,119 @@ void GSCpuBackend::WaitForQueue() const
+@@ -1605,55 +3735,119 @@ void GSCpuBackend::WaitForQueue() const
  void GSCpuBackend::RunQueue()
  {
      ThreadNaming::SetCurrentThreadName("GSThread");
@@ -6542,7 +6731,7 @@ index f42ccda..04c8c91 100644
      case Command::Kind::LoadClut:
          category = kTimeClut;
          break;
-@@ -1675,9 +3772,6 @@ void GSCpuBackend::Execute(Command &command)
+@@ -1675,9 +3869,6 @@ void GSCpuBackend::Execute(Command &command)
      GSStatTimer timer(category);
      switch (command.kind)
      {
@@ -6552,7 +6741,7 @@ index f42ccda..04c8c91 100644
      case Command::Kind::LoadClut:
          LoadClutNow(command.tex0, command.texclut);
          break;
-@@ -1699,6 +3793,14 @@ void GSCpuBackend::Execute(Command &command)
+@@ -1699,6 +3890,14 @@ void GSCpuBackend::Execute(Command &command)
      case Command::Kind::CaptureFrame:
          CaptureFrameNow(command.display);
          break;
@@ -6567,7 +6756,7 @@ index f42ccda..04c8c91 100644
      }
  }
  
-@@ -1723,14 +3825,22 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
+@@ -1723,14 +3922,22 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
      }
      if (batch.vertexCount == 0u)
          return;
@@ -6594,7 +6783,7 @@ index f42ccda..04c8c91 100644
      if (!m_async)
      {
          LoadClutNow(tex0, texclut);
-@@ -1740,7 +3850,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+@@ -1740,7 +3947,7 @@ void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
      command.kind = Command::Kind::LoadClut;
      command.tex0 = tex0;
      command.texclut = texclut;
@@ -6603,7 +6792,7 @@ index f42ccda..04c8c91 100644
  }
  
  void GSCpuBackend::BeginTransfer(const GSTransferCommand &transfer)
-@@ -1775,7 +3885,9 @@ void GSCpuBackend::Flush()
+@@ -1775,7 +3982,9 @@ void GSCpuBackend::Flush()
  {
      // Queued commands are already on their way and the GS thread rasterizes batches when it runs dry;
      // waiting is left to Sync and to the readers.
@@ -6614,7 +6803,7 @@ index f42ccda..04c8c91 100644
          FlushNow();
  }
  
-@@ -1788,7 +3900,7 @@ void GSCpuBackend::TextureFlush()
+@@ -1788,7 +3997,7 @@ void GSCpuBackend::TextureFlush()
      }
      Command command;
      command.kind = Command::Kind::TextureFlush;
@@ -6623,7 +6812,7 @@ index f42ccda..04c8c91 100644
  }
  
  void GSCpuBackend::Sync(GSSyncReason reason)
-@@ -1898,6 +4010,11 @@ void GSCpuBackend::ResetUnlocked()
+@@ -1898,6 +4107,11 @@ void GSCpuBackend::ResetUnlocked()
  void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
  {
      std::lock_guard<std::mutex> lock(m_mutex);
@@ -6635,7 +6824,7 @@ index f42ccda..04c8c91 100644
      if (!m_vram || batch.vertexCount == 0u)
          return;
      if (gsStatsEnabled())
-@@ -1907,68 +4024,66 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+@@ -1907,68 +4121,73 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
              gsStats().texturedPrims.fetch_add(1u, std::memory_order_relaxed);
      }
      if (RasterParticipants() > 1u)
@@ -6665,7 +6854,11 @@ index f42ccda..04c8c91 100644
 -    // The load reads VRAM through the texture cache, which a batch in flight still draws and settles.
 -    WaitInFlightUnlocked();
 -    if (!m_pending.empty())
--    {
++    if (!m_vram || !isPaletteLoad(tex0))
++        return;
++    // CLD 2 and 4 use CBP0, 3 and 5 use CBP1; 4 and 5 load only when the base changed.
++    if (tex0.cld != 1u)
+     {
 -        // Queued primitives captured their palettes, so the load can run now unless it reads memory they
 -        // will draw, or a stale cached page would make it read differently than after drawing them.
 -        const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
@@ -6674,14 +6867,31 @@ index f42ccda..04c8c91 100644
 -        if (anyPage(m_pendingWritePages, pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY)) ||
 -            !m_texturePageCache.MatchesVram(m_vram))
 -            FlushPendingUnlocked(FlushReason::Clut);
--    }
++        uint32_t &base = m_clutCbp[tex0.cld & 1u];
++        if (tex0.cld >= 4u && base == tex0.cbp)
++            return;
++        base = tex0.cbp;
+     }
 -    if (!m_vram || (!isFourBitIndexedPsm(tex0.psm) && !isEightBitIndexedPsm(tex0.psm)))
-+    if (!m_vram || !isPaletteLoad(tex0))
++
++    // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes.
++    const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
++    if (!readsVram)
          return;
--
+ 
 -    switch (tex0.cld)
-+    // CLD 2 and 4 use CBP0, 3 and 5 use CBP1; 4 and 5 load only when the base changed.
-+    if (tex0.cld != 1u)
++    const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
++    const uint32_t maxX = tex0.csm == 0u ? 15u : (static_cast<uint32_t>(texclut.cou) << 4u) + 255u;
++    const uint32_t maxY = tex0.csm == 0u ? 15u : texclut.cov;
++    const PageSpan source = pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY);
++    // The load reads VRAM through the texture cache, which a batch in flight may still draw or settle.
++    if (!CacheAheadOfInFlight(anyPage(m_inflight.writePages, source)))
++        WaitInFlightUnlocked();
++    // Queued primitives captured their palettes, so the load can run now unless it reads memory they
++    // will draw, or a stale cached page would make it read differently than after drawing them.
++    if (!m_pending.empty() && (anyPage(m_pendingWritePages, source) || !m_texturePageCache.MatchesVram(m_vram)))
++        FlushPendingUnlocked(FlushReason::Clut);
++    if (m_gpu)
      {
 -    case 0u:
 -    case 6u:
@@ -6702,41 +6912,26 @@ index f42ccda..04c8c91 100644
 -        break;
 -    case 5u:
 -        if (m_clutCbp[1] == tex0.cbp)
-+        uint32_t &base = m_clutCbp[tex0.cld & 1u];
-+        if (tex0.cld >= 4u && base == tex0.cbp)
-             return;
+-            return;
 -        m_clutCbp[1] = tex0.cbp;
 -        break;
 -    default:
 -        return;
-+        base = tex0.cbp;
++        std::bitset<512> pages;
++        markPages(pages, source);
++        m_gpu->CpuReads(pages);
++        m_texturePageCache.Invalidate();
      }
  
 -    // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes. A tracked
 -    // batch accounts for that read when it is drawn by bands (in parallel, or as one band on this thread when
 -    // small), which it will be while the cache stays a faithful copy; otherwise it is drawn before the load.
--    // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
-+    // LoadClutUnlocked reads VRAM (moving the texture page cache) only for 16- and 32-bit palettes.
-     const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
--    if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
-+    if (!readsVram)
-+        return;
-+
-+    const uint32_t sourceWidth = tex0.csm == 0u ? 1u : std::max<uint32_t>(texclut.cbw, 1u);
-+    const uint32_t maxX = tex0.csm == 0u ? 15u : (static_cast<uint32_t>(texclut.cou) << 4u) + 255u;
-+    const uint32_t maxY = tex0.csm == 0u ? 15u : texclut.cov;
-+    const PageSpan source = pageSpan(tex0.cbp, sourceWidth, tex0.cpsm, 0u, 0u, maxX, maxY);
-+    // The load reads VRAM through the texture cache, which a batch in flight may still draw or settle.
-+    if (!CacheAheadOfInFlight(anyPage(m_inflight.writePages, source)))
-+        WaitInFlightUnlocked();
-+    // Queued primitives captured their palettes, so the load can run now unless it reads memory they
-+    // will draw, or a stale cached page would make it read differently than after drawing them.
-+    if (!m_pending.empty() && (anyPage(m_pendingWritePages, source) || !m_texturePageCache.MatchesVram(m_vram)))
-         FlushPendingUnlocked(FlushReason::Clut);
-+
 +    // A tracked batch accounts for this read when it is drawn by bands (in parallel, or as one band on this
 +    // thread when small), which it will be while the cache stays a faithful copy.
-+    // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
+     // Drawing small tracked batches before every load ended them after about 4 primitives in 3D scenes.
+-    const bool readsVram = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S || tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+-    if (readsVram && m_pendingTracked && !m_texturePageCache.MatchesVram(m_vram))
+-        FlushPendingUnlocked(FlushReason::Clut);
 +    const std::array<uint16_t, 512> previous = m_clut;
 +    const uint64_t generation = m_clutGeneration;
      LoadClutUnlocked(tex0, texclut);
@@ -6749,7 +6944,7 @@ index f42ccda..04c8c91 100644
  }
  
  void GSCpuBackend::LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
-@@ -2029,7 +4144,18 @@ void GSCpuBackend::FlushNow()
+@@ -2029,7 +4248,18 @@ void GSCpuBackend::FlushNow()
  void GSCpuBackend::TextureFlushNow()
  {
      std::lock_guard<std::mutex> lock(m_mutex);
@@ -6769,7 +6964,21 @@ index f42ccda..04c8c91 100644
      m_texturePageCache.Invalidate();
  }
  
-@@ -2117,7 +4243,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
+@@ -2097,6 +4327,13 @@ void GSCpuBackend::CaptureFrameNow(const GSPresentationRequest &display)
+     {
+         std::lock_guard<std::mutex> lock(m_mutex);
+         FlushPendingUnlocked(FlushReason::Capture);
++        if (m_gpu)
++        {
++            m_gpu->Flush();
++            if (!m_gpuCaptures)
++                return;
++            m_gpu->CpuReads(std::bitset<512>().set());
++        }
+         if (!m_vram || m_vramSize == 0u)
+             return;
+         m_captureScratch.resize(m_vramSize);
+@@ -2117,7 +4354,7 @@ GSTransferSnapshot GSCpuBackend::GetTransferSnapshotNow() const
      return result;
  }
  
@@ -6778,7 +6987,7 @@ index f42ccda..04c8c91 100644
  {
      const auto &ctx = state.context;
      const uint32_t maxX = ctx.scissor.x1;
-@@ -2144,10 +4270,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
+@@ -2144,10 +4381,14 @@ void GSCpuBackend::PrepareTexturePageCache(const GSDrawState &state)
          const PageSpan texture = pageSpan(tex.tbp0, tex.tbw, tex.psm, 0u, 0u, extentU - 1u, extentV - 1u);
          copyOnMiss = spansOverlap(texture, frame) || spansOverlap(texture, depth);
      }
@@ -6795,7 +7004,7 @@ index f42ccda..04c8c91 100644
  {
      const GSDrawState &state = batch.state;
      const auto &ctx = state.context;
-@@ -2257,25 +4387,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
+@@ -2257,25 +4498,48 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
          }
      });
  
@@ -6849,7 +7058,7 @@ index f42ccda..04c8c91 100644
  {
      const GSDrawState &state = batch.state;
      switch (state.prim.type)
-@@ -2376,6 +4529,8 @@ struct GSCpuBackend::PixelPipeline
+@@ -2376,6 +4640,8 @@ struct GSCpuBackend::PixelPipeline
      std::vector<UndoEntry> *undo = nullptr;
      const std::bitset<512> *undoPages = nullptr;
      uint32_t primitive = 0;
@@ -6858,7 +7067,7 @@ index f42ccda..04c8c91 100644
  };
  
  void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uint8_t r, uint8_t g, uint8_t b, uint8_t a, uint8_t fog)
-@@ -2666,6 +4821,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2666,6 +4932,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  framePixel = m_vram + frameOffset();
              if (pipe.undo)
                  RecordUndo(pipe, framePixel, x, y);
@@ -6867,7 +7076,7 @@ index f42ccda..04c8c91 100644
              writeTarget(fpsm, framePixel, pixel);
          }
          else
-@@ -2682,6 +4839,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+@@ -2682,6 +4950,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
                  depthPixel = m_vram + depthOffset();
              if (pipe.undo)
                  RecordUndo(pipe, depthPixel, x, y);
@@ -6876,7 +7085,7 @@ index f42ccda..04c8c91 100644
              writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
          }
          else
-@@ -2919,6 +5078,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+@@ -2919,6 +5189,8 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
      pipe.undo = raster.undo;
      pipe.undoPages = raster.undoPages;
      pipe.primitive = raster.primitive;
@@ -6885,7 +7094,7 @@ index f42ccda..04c8c91 100644
      return pipe;
  }
  
-@@ -2995,8 +5156,12 @@ uint32_t GSCpuBackend::LookupCLUT(const GSDrawState &state,
+@@ -2995,8 +5267,12 @@ uint32_t GSCpuBackend::LookupCLUT(const GSDrawState &state,
  void GSCpuBackend::ExpandClut(const GSDrawState &state, uint32_t *rgba)
  {
      const auto &tex = state.context.tex0;
@@ -6899,7 +7108,7 @@ index f42ccda..04c8c91 100644
  }
  
  GSCpuBackend::TextureSampler GSCpuBackend::MakeTextureSampler(const GSDrawState &state, GSMem::TexturePageCache &cache, const uint32_t *clut)
-@@ -3176,49 +5341,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
+@@ -3176,49 +5452,17 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
             (static_cast<uint32_t>(a) << 24);
  }
  
@@ -6954,7 +7163,7 @@ index f42ccda..04c8c91 100644
  
      uint8_t r = v1.r, g = v1.g, b = v1.b, a = v1.a;
      uint64_t writtenPixels = 0u;
-@@ -3226,73 +5359,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3226,73 +5470,17 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      if (state.prim.tme)
      {
          const auto &tex = ctx.tex0;
@@ -7031,7 +7240,7 @@ index f42ccda..04c8c91 100644
  
              if (raster.batched)
              {
-@@ -3380,7 +5457,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+@@ -3380,7 +5568,7 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
      }
  }
  
@@ -7040,7 +7249,7 @@ index f42ccda..04c8c91 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -3420,50 +5497,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3420,50 +5608,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
      const float invAbsDenom = 1.0f / std::fabs(denom);
      constexpr float kEdgeEpsilon = 1.0e-4f;
  
@@ -7092,7 +7301,7 @@ index f42ccda..04c8c91 100644
  
      uint64_t insidePixels = 0u;
      uint64_t writtenPixels = 0u;
-@@ -3473,18 +5507,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3473,18 +5618,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
          float py = static_cast<float>(y) + 0.5f;
          int spanX0 = minX;
          int spanX1 = maxX;
@@ -7112,7 +7321,7 @@ index f42ccda..04c8c91 100644
          if (spanX0 > spanX1)
              continue;
          testedPixels += static_cast<uint64_t>(spanX1 - spanX0 + 1);
-@@ -3707,7 +5730,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+@@ -3707,7 +5841,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
  #pragma float_control(pop)
  #endif
  
@@ -7121,7 +7330,34 @@ index f42ccda..04c8c91 100644
  {
      const GSDrawState &state = batch.state;
      const GSVertex &v0 = batch.vertices[0];
-@@ -4204,11 +6227,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+@@ -3788,6 +5922,8 @@ void GSCpuBackend::BeginTransferNow(const GSTransferCommand &command)
+     m_transferState.direction = command.direction;
+     m_transferState.localToHostPendingBytes = 0u;
+     m_uploadCarryBytes = 0u;
++    if (m_gpu && command.direction <= 2u)
++        GpuBeforeTransfer();
+ 
+     if (command.direction == 2u)
+         PerformLocalToLocalTransfer();
+@@ -3801,6 +5937,8 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
+     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Transfer);
+     if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
+         return;
++    if (m_gpu)
++        GpuBeforeTransfer(); // something may have been drawn since the transfer began
+     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
+         return;
+ 
+@@ -4059,6 +6197,8 @@ bool GSCpuBackend::ClearFramebufferNow(const GSContext &context, uint32_t rgba)
+     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Other);
+     if (!m_vram || context.frame.fbw == 0u)
+         return false;
++    if (m_gpu)
++        m_gpu->CpuWrites(std::bitset<512>().set());
+ 
+     const uint32_t x0 = context.scissor.x0;
+     const uint32_t x1 = std::max<uint32_t>(x0, context.scissor.x1);
+@@ -4204,11 +6344,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
      // display conversion without holding the producer-side raster lock.
      thread_local std::vector<uint8_t> snapshot;
      GSPresentationRequest shown = request;
@@ -7138,7 +7374,7 @@ index f42ccda..04c8c91 100644
      }
      bool captured = false;
      {
-@@ -4353,12 +6379,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -4353,12 +6496,75 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
  
      const GSFrameReg &displayFrame = valid1 ? displayFrame1 : displayFrame2;
      const GSDisplayReadOrigin &origin = valid1 ? origin1 : origin2;
@@ -7763,14 +7999,993 @@ index 9281d5f..3997de3 100644
      return batch;
  }
  
+diff --git a/ps2xRuntime/src/lib/gs/gs_gpu_raster.cpp b/ps2xRuntime/src/lib/gs/gs_gpu_raster.cpp
+new file mode 100644
+index 0000000..23cc9b9
+--- /dev/null
++++ b/ps2xRuntime/src/lib/gs/gs_gpu_raster.cpp
+@@ -0,0 +1,972 @@
++// See gs_gpu_raster.h. The shader repeats the arithmetic of GSCpuBackend's rasterizers operation by operation.
++#include "runtime/gs/gs_gpu_raster.h"
++#include "runtime/gs/ps2_gs_memory.h"
++
++#include "external/glad.h"
++#include "GLFW/glfw3.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstring>
++
++namespace
++{
++    constexpr uint32_t kPageBytes = 8192u;
++    constexpr uint32_t kTile = 8u;
++    constexpr size_t kRingBytes = 64u << 20u;
++    constexpr size_t kSegments = 4u;
++    constexpr size_t kSegmentBytes = kRingBytes / kSegments;
++    constexpr uint32_t kMaxTimers = 4096u;
++
++    struct GpuPrim
++    {
++        // Four words at a time, in the order the shader needs them.
++        float a0, a1, b0, b1;
++        float x2, y2, inv;
++        uint32_t kind;     // 0 triangle, 1 sprite, 2 single untextured pixel
++        uint32_t min, max; // x | y << 16
++        uint32_t state, clut;
++        uint32_t mode, test, frameWrite, fog;
++        uint32_t z[3];
++        uint32_t rgba[3];
++        float s[3], t[3], q[3];
++        uint32_t pad;
++    };
++    static_assert(sizeof(GpuPrim) == 128u);
++
++    struct GpuState
++    {
++        uint32_t frameWrite, test, mode, fogColor;
++        uint32_t texPage, texTable, texFormat, texSize;
++        uint32_t regionU, regionV, texa, pagesPerRow;
++    };
++    static_assert(sizeof(GpuState) == 48u);
++
++    enum Mode : uint32_t
++    {
++        kBlend = 1u << 16u,
++        kPabe = 1u << 17u,
++        kFba = 1u << 18u,
++        kFog = 1u << 19u,
++        kDepthStore = 1u << 20u,
++        kTextured = 1u << 21u,
++        kLinear = 1u << 22u,
++        kFixed = 1u << 23u,
++        kTcc = 1u << 24u,
++        kFunctionShift = 25u, // three bits
++        kGouraud = 1u << 28u,
++        kOpaque = 1u << 29u, // replaces the whole pixel whatever its colour turns out to be
++    };
++
++    const char *const kShader = R"GLSL(#version 450 core
++layout(local_size_x = 8, local_size_y = 8) in;
++struct State { uint frameWrite, test, mode, fogColor, texPage, texTable, texFormat, texSize, regionU, regionV, texa, pagesPerRow; };
++layout(std430, binding = 0) buffer Vram { uint vram[]; };
++layout(std430, binding = 1) readonly buffer Texels { uint texmem[]; };
++layout(std430, binding = 2) readonly buffer Tables { uint tables[]; };
++layout(std430, binding = 3) readonly buffer Words { uint words[]; };
++layout(std430, binding = 4) readonly buffer Prims { uvec4 prims[]; };
++layout(std430, binding = 5) readonly buffer States { State states[]; };
++layout(location = 0) uniform uvec4 uBase;   // tile headers, tile lists, palettes (words)
++layout(location = 1) uniform uvec4 uTarget; // frame page, depth page, pages per row, 1 when RGB24
++layout(location = 2) uniform uvec4 uDepth;  // depth bits, offset of the frame table, of the depth table
++
++float quotient(float a, float b)
++{
++    precise float r = 1.0 / b;
++    precise float n = a * r;
++    precise float e = fma(-n, b, a);
++    precise float result = fma(e, r, n);
++    return result;
++}
++uvec4 unpack(uint c) { return uvec4(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u, c >> 24); }
++uint pack(uvec4 c) { return c.r | (c.g << 8) | (c.b << 16) | (c.a << 24); }
++
++int wrap(int c, uint mode, int size, uint region)
++{
++    int lo = int(region & 0xFFFFu), hi = int(region >> 16);
++    if (mode == 0u) return c & (size - 1);
++    if (mode == 1u) return clamp(c, 0, size - 1);
++    if (mode == 2u) return min(max(c, lo), hi);
++    return (c & lo) | hi;
++}
++
++uint texel(State st, uint clut, int u, int v)
++{
++    uint format = st.texFormat & 0xFFu;
++    uint ws = 6u, hs = 5u;
++    if (format == 19u) { ws = 7u; hs = 6u; }
++    else if (format == 20u) { ws = 7u; hs = 7u; }
++    else if (format == 2u || format == 10u) { hs = 6u; }
++    uint uu = uint(u), vv = uint(v);
++    uint pixel = ((st.texPage + (vv >> hs) * st.pagesPerRow + (uu >> ws)) << (ws + hs)) +
++                 tables[st.texTable + ((vv & ((1u << hs) - 1u)) << ws) + (uu & ((1u << ws) - 1u))];
++    if (format == 19u)
++    {
++        pixel &= 0x3FFFFFu;
++        return words[clut + ((texmem[pixel >> 2] >> ((pixel & 3u) * 8u)) & 255u)];
++    }
++    if (format == 20u)
++    {
++        pixel &= 0x7FFFFFu;
++        return words[clut + ((texmem[pixel >> 3] >> ((pixel & 7u) * 4u)) & 15u)];
++    }
++    if (format == 2u || format == 10u)
++    {
++        pixel &= 0x1FFFFFu;
++        uint c = (texmem[pixel >> 1] >> ((pixel & 1u) * 16u)) & 0xFFFFu;
++        uint rgb = ((c & 31u) << 3) | ((c & 0x3E0u) << 6) | ((c & 0x7C00u) << 9);
++        uint a = (c & 0x8000u) != 0u ? (st.texa >> 8) & 255u : ((st.texa & 0x10000u) != 0u && rgb == 0u) ? 0u : st.texa & 255u;
++        return rgb | (a << 24);
++    }
++    uint word = texmem[pixel & 0xFFFFFu];
++    if (format == 0u) return word;
++    if (format == 27u) return words[clut + (word >> 24)];
++    if (format == 36u) return words[clut + ((word >> 24) & 15u)];
++    if (format == 44u) return words[clut + (word >> 28)];
++    word &= 0xFFFFFFu;
++    return word | (((st.texa & 0x10000u) != 0u && word == 0u) ? 0u : (st.texa & 255u) << 24);
++}
++
++uint sampleTexture(State st, uint clut, float u, float v)
++{
++    uint wu = (st.texFormat >> 8) & 3u, wv = (st.texFormat >> 10) & 3u;
++    int w = int(st.texSize & 0xFFFFu), h = int(st.texSize >> 16);
++    if ((st.mode & 0x400000u) == 0u)
++        return texel(st, clut, wrap(int(u), wu, w, st.regionU), wrap(int(v), wv, h, st.regionV));
++    precise float su = u - 0.5, sv = v - 0.5;
++    int u0 = int(floor(su)), v0 = int(floor(sv));
++    precise float fu = su - float(u0), fv = sv - float(v0);
++    int cu0 = wrap(u0, wu, w, st.regionU), cu1 = wrap(u0 + 1, wu, w, st.regionU);
++    int cv0 = wrap(v0, wv, h, st.regionV), cv1 = wrap(v0 + 1, wv, h, st.regionV);
++    vec4 c00 = vec4(unpack(texel(st, clut, cu0, cv0))), c10 = vec4(unpack(texel(st, clut, cu1, cv0)));
++    vec4 c01 = vec4(unpack(texel(st, clut, cu0, cv1))), c11 = vec4(unpack(texel(st, clut, cu1, cv1)));
++    precise vec4 top = c00 + (c10 - c00) * fu;
++    precise vec4 bottom = c01 + (c11 - c01) * fu;
++    precise vec4 value = top + (bottom - top) * fv;
++    precise vec4 rounded = value + 0.49999997;
++    return pack(uvec4(rounded));
++}
++
++uint combine(uint mode, uint texel, uint shade)
++{
++    uint f = (mode >> 25) & 7u;
++    bool tcc = (mode & 0x1000000u) != 0u;
++    uvec4 t = unpack(texel), s = unpack(shade);
++    uvec4 c;
++    if (f == 1u || f > 3u)
++        c = t;
++    else
++    {
++        c = (t * s) >> 7;
++        if (f != 0u)
++        {
++            c.rgb += s.a;
++            c.a = f == 2u ? t.a + s.a : t.a;
++        }
++        c = min(c, uvec4(255u));
++    }
++    if (!tcc) c.a = s.a;
++    return pack(c);
++}
++
++void main()
++{
++    uint tile = uBase.x + gl_WorkGroupID.x * 3u;
++    uint corner = words[tile], first = words[tile + 1u], count = words[tile + 2u];
++    ivec2 at = ivec2(corner & 0xFFFFu, corner >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
++    uint inPage = uint(at.y & 31) * 64u + uint(at.x & 63);
++    uint page = uint(at.y >> 5) * uTarget.z + uint(at.x >> 6);
++    uint frameAt = ((uTarget.x + page) * 2048u + tables[uDepth.y + inPage]) & 0xFFFFFu;
++    uint depthAt = ((uTarget.y + page) * 2048u + tables[uDepth.z + inPage]) & 0xFFFFFu;
++    uint frame = vram[frameAt], depth = vram[depthAt];
++    uint oldFrame = frame, oldDepth = depth;
++    bool rgb24 = uTarget.w != 0u;
++    precise float px = float(at.x) + 0.5, py = float(at.y) + 0.5;
++
++    // Shading costs far more than coverage and depth, and small triangles overlap a lot. So each pixel first runs
++    // ahead to the next primitive it has to shade: an opaque one waits in "hidden" until something needs the frame
++    // or the list ends, and one drawn over it in the meantime replaces it unshaded.
++    uint i = 0u, hiddenPrim = 0xFFFFFFFFu, nextPrim = 0xFFFFFFFFu;
++    vec2 hiddenWeights = vec2(0.0), nextWeights = vec2(0.0);
++    uint nextDepth = 0u;
++    for (;;)
++    {
++      while (nextPrim == 0xFFFFFFFFu && i < count)
++      {
++        uint p = words[uBase.y + first + i];
++        ++i;
++        uvec4 p2 = prims[p + 2u];
++        if (at.x < int(p2.x & 0xFFFFu) || at.y < int(p2.x >> 16) || at.x > int(p2.y & 0xFFFFu) || at.y > int(p2.y >> 16))
++            continue;
++        vec4 e0 = uintBitsToFloat(prims[p]);
++        uvec4 e1 = prims[p + 1u];
++        uint kind = e1.w;
++        precise float w0 = 0.0, w1 = 0.0, w2 = 1.0;
++        if (kind == 0u)
++        {
++            vec3 e = uintBitsToFloat(e1.xyz);
++            precise float dx = px - e.x, dy = py - e.y;
++            precise float k0 = e0.z * dy, k1 = e0.w * dy;
++            w0 = (e0.x * dx + k0) * e.z;
++            w1 = (e0.y * dx + k1) * e.z;
++            w2 = (1.0 - w0) - w1;
++            if (w0 < -1.0e-4 || w1 < -1.0e-4 || w2 < -1.0e-4)
++                continue;
++        }
++        uvec4 p3 = prims[p + 3u], p4 = prims[p + 4u];
++        uint mode = p3.x, test = p3.y, stateIndex = p2.z;
++        uint z = p4.z;
++        uint depthTest = (test >> 17) & 3u;
++        bool store = (mode & 0x100000u) != 0u;
++        if (depthTest == 0u) continue;
++        if (kind == 0u && (depthTest >= 2u || store))
++        {
++            uint z0 = p4.x, z1 = p4.y;
++            if (z0 != z || z1 != z)
++            {
++                precise double interpolated = (double(z0) * double(w0) + double(z1) * double(w1)) + double(z) * double(w2);
++                precise double rounded = interpolated + 0.5lf;
++                z = rounded < 0.0lf ? uint(int(rounded)) : uint(rounded);
++            }
++            else
++            {
++                precise double interpolated = (double(z) * double(w0) + double(z) * double(w1)) + double(z) * double(w2);
++                z = uint(interpolated + 0.5lf);
++            }
++        }
++        uint stored = depth & uDepth.x;
++        if (depthTest == 2u ? z < stored : depthTest == 3u && z <= stored) continue;
++
++        if ((mode & 0x20000000u) != 0u)
++        {
++            hiddenPrim = p;
++            hiddenWeights = vec2(w0, w1);
++            if (store) depth = (depth & ~uDepth.x) | (z & uDepth.x);
++            continue;
++        }
++        nextPrim = p;
++        nextWeights = vec2(w0, w1);
++        nextDepth = z;
++      }
++        uint p;
++        precise float w0, w1, w2;
++        bool store = false;
++        uint z = nextDepth;
++        if (hiddenPrim != 0xFFFFFFFFu)
++        {
++            p = hiddenPrim;
++            w0 = hiddenWeights.x;
++            w1 = hiddenWeights.y;
++            hiddenPrim = 0xFFFFFFFFu;
++        }
++        else if (nextPrim != 0xFFFFFFFFu)
++        {
++            p = nextPrim;
++            w0 = nextWeights.x;
++            w1 = nextWeights.y;
++            nextPrim = 0xFFFFFFFFu;
++            store = (prims[p + 3u].x & 0x100000u) != 0u;
++        }
++        else
++            break;
++        w2 = (1.0 - w0) - w1;
++        vec4 e0 = uintBitsToFloat(prims[p]);
++        uvec4 e1 = prims[p + 1u], p2 = prims[p + 2u], p3 = prims[p + 3u], p4 = prims[p + 4u];
++        uint kind = e1.w, mode = p3.x, test = p3.y, stateIndex = p2.z;
++        uvec4 p5 = prims[p + 5u];
++        uint color = p5.y;
++        uint fog = p3.w >> 16;
++        if (kind == 0u)
++        {
++            if ((mode & 0x10000000u) != 0u)
++            {
++                precise vec4 c = (vec4(unpack(p4.w)) * w0 + vec4(unpack(p5.x)) * w1) + vec4(unpack(color)) * w2;
++                color = pack(uvec4(clamp(ivec4(c), 0, 255)));
++            }
++            if ((mode & 0x80000u) != 0u)
++            {
++                uint f = p3.w;
++                precise float value = (float(f & 255u) * w0 + float((f >> 8) & 255u) * w1) + float(f >> 16) * w2;
++                fog = uint(clamp(int(value), 0, 255));
++            }
++        }
++        if ((mode & 0x200000u) != 0u && kind != 2u)
++        {
++            State st = states[stateIndex];
++            vec2 s01 = uintBitsToFloat(p5.zw);
++            vec4 st6 = uintBitsToFloat(prims[p + 6u]);
++            bool fixedPoint = (mode & 0x800000u) != 0u;
++            float w = float(st.texSize & 0xFFFFu), h = float(st.texSize >> 16);
++            precise float u, v;
++            if (kind == 0u)
++            {
++                precise float s = (s01.x * w0 + s01.y * w1) + st6.x * w2;
++                precise float t = (st6.y * w0 + st6.z * w1) + st6.w * w2;
++                if (fixedPoint)
++                {
++                    u = float(int(s) & 0xFFFF) / 16.0;
++                    v = float(int(t) & 0xFFFF) / 16.0;
++                }
++                else
++                {
++                    vec3 q7 = uintBitsToFloat(prims[p + 7u].xyz);
++                    precise float q = (q7.x * w0 + q7.y * w1) + q7.z * w2;
++                    float inverse = quotient(1.0, abs(q) > 1.0e-8 ? q : 1.0);
++                    u = (s * inverse) * w;
++                    v = (t * inverse) * h;
++                }
++            }
++            else
++            {
++                float tx = quotient(px - e0.x, e0.z), ty = quotient(py - e0.y, e0.w);
++                u = uintBitsToFloat(e1.x) + s01.x * tx;
++                v = uintBitsToFloat(e1.y) + st6.y * ty;
++                if (fixedPoint)
++                {
++                    u = float(clamp(int(u * 16.0 + 0.5), 0, 0xFFFF)) / 16.0;
++                    v = float(clamp(int(v * 16.0 + 0.5), 0, 0xFFFF)) / 16.0;
++                }
++            }
++            color = combine(mode, sampleTexture(st, p2.w, u, v), color);
++        }
++        if ((mode & 0x80000u) != 0u)
++        {
++            uvec4 c = unpack(color), f = unpack(states[stateIndex].fogColor);
++            color = pack(uvec4(((c.rgb * fog) >> 8) + ((f.rgb * (255u - fog)) >> 8), c.a));
++        }
++
++        bool writesFrame = true, writesDepth = store, writesAlpha = true;
++        if ((test & 1u) != 0u)
++        {
++            uint a = color >> 24, reference = (test >> 4) & 255u, method = (test >> 1) & 7u;
++            bool pass = method == 1u || (method == 2u && a < reference) || (method == 3u && a <= reference) ||
++                        (method == 4u && a == reference) || (method == 5u && a >= reference) || (method == 6u && a > reference) ||
++                        (method == 7u && a != reference);
++            if (!pass)
++            {
++                uint fail = (test >> 12) & 3u;
++                if (fail == 0u) continue;
++                if (fail == 2u) writesFrame = false;
++                else writesDepth = false;
++                if (fail == 3u && !rgb24) writesAlpha = false;
++            }
++        }
++        if ((test & 0x4000u) != 0u && !rgb24 && (frame >> 31) != ((test >> 15) & 1u)) continue;
++
++        uint pixel = color;
++        if ((mode & 0x10000u) != 0u && ((mode & 0x20000u) == 0u || color >= 0x80000000u))
++        {
++            ivec4 s = ivec4(unpack(color)), d = ivec4(unpack(rgb24 ? (frame & 0xFFFFFFu) | 0x80000000u : frame));
++            uint a = mode & 3u, b = (mode >> 2) & 3u, c = (mode >> 4) & 3u, e = (mode >> 6) & 3u;
++            ivec3 A = a == 0u ? s.rgb : a == 1u ? d.rgb : ivec3(0), B = b == 0u ? s.rgb : b == 1u ? d.rgb : ivec3(0);
++            ivec3 D = e == 0u ? s.rgb : e == 1u ? d.rgb : ivec3(0);
++            int C = c == 0u ? s.a : c == 1u ? d.a : int((mode >> 8) & 255u);
++            pixel = pack(uvec4(clamp((((A - B) * C) >> 7) + D, 0, 255), s.a));
++        }
++        if ((mode & 0x40000u) != 0u && writesAlpha) pixel |= 0x80000000u;
++        uint bits = writesFrame ? p3.z : 0u;
++        if (!writesAlpha) bits &= 0xFFFFFFu;
++        frame = (frame & ~bits) | (pixel & bits);
++        if (writesDepth) depth = (depth & ~uDepth.x) | (z & uDepth.x);
++    }
++    if (frame != oldFrame) vram[frameAt] = frame;
++    if (depth != oldDepth) vram[depthAt] = depth;
++}
++)GLSL";
++
++    int clampInt(int v, int lo, int hi)
++    {
++        return v < lo ? lo : v > hi ? hi : v;
++    }
++    uint32_t packColor(const GSVertex &v)
++    {
++        return v.r | static_cast<uint32_t>(v.g) << 8u | static_cast<uint32_t>(v.b) << 16u | static_cast<uint32_t>(v.a) << 24u;
++    }
++    uint32_t packPoint(int x, int y)
++    {
++        return static_cast<uint32_t>(x) | static_cast<uint32_t>(y) << 16u;
++    }
++    float safeQ(float q)
++    {
++        return std::fabs(q) > 1.0e-8f ? q : 1.0f;
++    }
++    // Where each format's swizzle tables start among the shader's, 32 blocks each; -1 when it has none.
++    struct Tables
++    {
++        std::vector<uint32_t> words;
++        std::array<int32_t, 64> start;
++        std::array<uint32_t, 64> blockSize{};
++        uint32_t depth = 0;
++
++        template <typename TableT>
++        uint32_t add(const TableT &table, uint32_t size)
++        {
++            const uint32_t at = static_cast<uint32_t>(words.size());
++            for (uint32_t block = 0; block < 32u; ++block)
++            {
++                const uint16_t *entries = table[block][0].data();
++                words.insert(words.end(), entries, entries + size);
++            }
++            return at;
++        }
++        Tables()
++        {
++            start.fill(-1);
++            const auto set = [&](std::initializer_list<uint32_t> formats, uint32_t at, uint32_t size)
++            {
++                for (uint32_t f : formats)
++                {
++                    start[f] = static_cast<int32_t>(at);
++                    blockSize[f] = size;
++                }
++            };
++            set({GS_PSM_CT32, GS_PSM_CT24, GS_PSM_T8H, GS_PSM_T4HL, GS_PSM_T4HH}, add(GSMem::PageTableC32, 2048u), 2048u);
++            set({GS_PSM_CT16}, add(GSMem::PageTableC16, 4096u), 4096u);
++            set({GS_PSM_CT16S}, add(GSMem::PageTableC16S, 4096u), 4096u);
++            set({GS_PSM_T8}, add(GSMem::PageTableP8, 8192u), 8192u);
++            set({GS_PSM_T4}, add(GSMem::PageTableP4, 16384u), 16384u);
++            depth = add(GSMem::PageTableZ32, 2048u);
++        }
++    };
++    const Tables &tables()
++    {
++        static const Tables t;
++        return t;
++    }
++
++    GpuState decode(const GSDrawState &s)
++    {
++        const auto &ctx = s.context;
++        const bool rgb24 = ctx.frame.psm == GS_PSM_CT24;
++        GpuState out{};
++        out.frameWrite = ~ctx.frame.fbmsk & (rgb24 ? 0x00FFFFFFu : 0xFFFFFFFFu);
++        out.test = static_cast<uint32_t>(ctx.test);
++        out.mode = static_cast<uint32_t>(ctx.alpha & 0xFFu) | static_cast<uint32_t>((ctx.alpha >> 32u) & 0xFFu) << 8u;
++        const auto flag = [&](bool on, uint32_t bit) { out.mode |= on ? bit : 0u; };
++        flag(s.prim.abe, kBlend);
++        flag(s.pabe, kPabe);
++        flag((ctx.fba & 1u) != 0u && !rgb24, kFba);
++        flag(s.prim.fge, kFog);
++        flag(!ctx.zbuf.zmask, kDepthStore);
++        flag(s.prim.tme, kTextured);
++        flag(s.linearFilter, kLinear);
++        flag(s.prim.fst, kFixed);
++        flag(ctx.tex0.tcc != 0u, kTcc);
++        flag(s.prim.iip, kGouraud);
++        out.mode |= static_cast<uint32_t>(ctx.tex0.tfx & 7u) << kFunctionShift;
++        out.fogColor = s.fogR | static_cast<uint32_t>(s.fogG) << 8u | static_cast<uint32_t>(s.fogB) << 16u;
++        const bool alphaTest = (ctx.test & 1u) != 0u && ((ctx.test >> 1u) & 7u) != 1u;
++        const bool destinationTest = (ctx.test & 0x4000u) != 0u && !rgb24;
++        flag(!alphaTest && !destinationTest && !s.prim.abe && out.frameWrite == (rgb24 ? 0x00FFFFFFu : 0xFFFFFFFFu), kOpaque);
++        if (s.prim.tme)
++        {
++            const auto &tex = ctx.tex0;
++            const uint32_t pageWidth = tex.psm == GS_PSM_T8 || tex.psm == GS_PSM_T4 ? 128u : 64u;
++            out.texPage = tex.tbp0 / 32u;
++            out.texTable = static_cast<uint32_t>(tables().start[tex.psm]) + (tex.tbp0 % 32u) * tables().blockSize[tex.psm];
++            out.texFormat = tex.psm | static_cast<uint32_t>(ctx.clamp & 0xFu) << 8u;
++            out.texSize = s.textureWidth | static_cast<uint32_t>(s.textureHeight) << 16u;
++            out.regionU = static_cast<uint32_t>((ctx.clamp >> 4u) & 0x3FFu) | static_cast<uint32_t>((ctx.clamp >> 14u) & 0x3FFu) << 16u;
++            out.regionV = static_cast<uint32_t>((ctx.clamp >> 24u) & 0x3FFu) | static_cast<uint32_t>((ctx.clamp >> 34u) & 0x3FFu) << 16u;
++            out.texa = s.texa.ta0 | static_cast<uint32_t>(s.texa.ta1) << 8u | (s.texa.aem ? 0x10000u : 0u);
++            out.pagesPerRow = tex.tbw * 64u / pageWidth;
++        }
++        return out;
++    }
++}
++
++namespace
++{
++using Pages = GSGpuRaster::Pages;
++struct Impl
++{
++    GLuint program = 0, vram = 0, copy = 0, table = 0, staging = 0, ring = 0, readback = 0;
++    uint8_t *mapped = nullptr;
++    const uint8_t *readMapped = nullptr;
++    size_t at = 0;
++    std::array<GLsync, kSegments> fences{};
++    uint8_t *cpu = nullptr;
++    Pages gpuNewer, cpuNewer;
++    std::vector<GLuint> timers;
++    uint32_t timersUsed = 0;
++
++    // Reused between batches.
++    std::vector<GpuPrim> prims;
++    std::vector<GpuState> states;
++    std::vector<std::pair<uint32_t, uint32_t>> pairs; // tile, primitive
++    std::vector<uint32_t> counts, headers, lists;
++
++    // Space for size bytes, all in one segment of the ring; waits when the GPU is a whole ring behind.
++    size_t reserve(size_t size)
++    {
++        size_t begin = (at + 127u) / 128u * 128u;
++        if (begin / kSegmentBytes != (begin + size - 1u) / kSegmentBytes || begin + size > kRingBytes)
++            begin = (begin / kSegmentBytes + 1u) % kSegments * kSegmentBytes;
++        const size_t segment = begin / kSegmentBytes, previous = at == 0u ? segment : (at - 1u) / kSegmentBytes;
++        if (segment != previous)
++        {
++            fences[previous] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++            if (fences[segment])
++            {
++                glClientWaitSync(fences[segment], GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
++                glDeleteSync(fences[segment]);
++                fences[segment] = nullptr;
++            }
++        }
++        at = begin + size;
++        return begin;
++    }
++
++    template <typename Fn>
++    static void forRuns(const Pages &pages, Fn &&run)
++    {
++        for (uint32_t page = 0; page < 512u; ++page)
++        {
++            if (!pages.test(page))
++                continue;
++            uint32_t end = page + 1u;
++            while (end < 512u && pages.test(end))
++                ++end;
++            run(page, end - page);
++            page = end;
++        }
++    }
++
++    void add(const GpuPrim &prim, uint32_t tilesX)
++    {
++        const uint32_t index = static_cast<uint32_t>(prims.size());
++        prims.push_back(prim);
++        const int x0 = static_cast<int>(prim.min & 0xFFFFu) / 8, y0 = static_cast<int>(prim.min >> 16u) / 8;
++        const int x1 = static_cast<int>(prim.max & 0xFFFFu) / 8, y1 = static_cast<int>(prim.max >> 16u) / 8;
++        const bool edges = prim.kind == 0u && (x1 - x0 > 0 || y1 - y0 > 0);
++        const float ax = prim.a0 * prim.inv, bx = prim.a1 * prim.inv, ay = prim.b0 * prim.inv, by = prim.b1 * prim.inv;
++        // How far above its value at the tile's centre a weight can get within the tile, with room for rounding.
++        const float ra = 3.5f * (std::fabs(ax) + std::fabs(ay)) + 0.01f, rb = 3.5f * (std::fabs(bx) + std::fabs(by)) + 0.01f;
++        const float rc = 3.5f * (std::fabs(ax + bx) + std::fabs(ay + by)) + 0.01f;
++        for (int y = y0; y <= y1; ++y)
++        {
++            const float dy = static_cast<float>(y * 8 + 4) - prim.y2;
++            for (int x = x0; x <= x1; ++x)
++            {
++                if (edges)
++                {
++                    const float dx = static_cast<float>(x * 8 + 4) - prim.x2;
++                    const float w0 = ax * dx + ay * dy, w1 = bx * dx + by * dy;
++                    if (w0 < -ra || w1 < -rb || 1.0f - w0 - w1 < -rc)
++                        continue;
++                }
++                const uint32_t tile = static_cast<uint32_t>(y) * tilesX + static_cast<uint32_t>(x);
++                pairs.emplace_back(tile, index);
++                ++counts[tile];
++            }
++        }
++    }
++};
++
++class GLRaster final : public GSGpuRaster
++{
++public:
++    GLRaster() : m(std::make_unique<Impl>()) {}
++    ~GLRaster() override;
++    bool Supports(const GSDrawState &state) const override;
++    void Attach(uint8_t *vram) override;
++    void Draw(const Batch &batch) override;
++    void CpuReads(const Pages &pages) override;
++    void CpuWrites(const Pages &pages) override;
++    void Flush() override;
++    void Finish() override;
++    double TakeGpuMilliseconds() override;
++
++    std::unique_ptr<Impl> m;
++};
++
++GLRaster::~GLRaster()
++{
++    glFinish();
++    for (GLsync fence : m->fences)
++        if (fence)
++            glDeleteSync(fence);
++    glDeleteQueries(static_cast<GLsizei>(m->timers.size()), m->timers.data());
++    for (GLuint buffer : {m->vram, m->copy, m->table, m->staging, m->ring, m->readback})
++        glDeleteBuffers(1, &buffer);
++    glDeleteProgram(m->program);
++}
++
++bool GLRaster::Supports(const GSDrawState &state) const
++{
++    const auto &ctx = state.context;
++    if ((ctx.frame.psm != GS_PSM_CT32 && ctx.frame.psm != GS_PSM_CT24) || (ctx.zbuf.psm != GS_PSM_Z32 && ctx.zbuf.psm != GS_PSM_Z24))
++        return false;
++    return !state.prim.tme || tables().start[ctx.tex0.psm & 63u] >= 0;
++}
++
++void GLRaster::Attach(uint8_t *vram)
++{
++    m->cpu = vram;
++    m->gpuNewer.reset();
++    m->cpuNewer.set();
++}
++
++void GLRaster::CpuReads(const Pages &pages)
++{
++    const Pages needed = pages & m->gpuNewer;
++    if (needed.none())
++        return;
++    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
++    Impl::forRuns(needed, [&](uint32_t page, uint32_t count)
++                  { glCopyNamedBufferSubData(m->vram, m->readback, page * kPageBytes, page * kPageBytes, count * kPageBytes); });
++    glFinish();
++    Impl::forRuns(needed, [&](uint32_t page, uint32_t count)
++                  { std::memcpy(m->cpu + page * kPageBytes, m->readMapped + page * kPageBytes, count * kPageBytes); });
++    m->gpuNewer &= ~needed;
++    ++stats.readbacks;
++    stats.readPages += needed.count();
++}
++
++void GLRaster::CpuWrites(const Pages &pages)
++{
++    CpuReads(pages);
++    m->cpuNewer |= pages;
++}
++
++void GLRaster::Flush()
++{
++    glFlush();
++}
++
++void GLRaster::Finish()
++{
++    glFinish();
++}
++
++double GLRaster::TakeGpuMilliseconds()
++{
++    uint64_t total = 0;
++    for (uint32_t i = 0; i < m->timersUsed; ++i)
++    {
++        GLuint64 ns = 0;
++        glGetQueryObjectui64v(m->timers[i], GL_QUERY_RESULT, &ns);
++        total += ns;
++    }
++    m->timersUsed = 0;
++    return static_cast<double>(total) * 1e-6;
++}
++
++void GLRaster::Draw(const Batch &batch)
++{
++    if (batch.prims.empty())
++        return;
++    Impl &g = *m;
++    const auto &target = batch.states[0]->context;
++    uint32_t maxX = 0, maxY = 0;
++    for (const GSDrawState *state : batch.states)
++    {
++        maxX = std::max<uint32_t>(maxX, state->context.scissor.x1);
++        maxY = std::max<uint32_t>(maxY, state->context.scissor.y1);
++    }
++    const uint32_t tilesX = maxX / kTile + 1u, tilesY = maxY / kTile + 1u;
++    g.prims.clear();
++    g.pairs.clear();
++    g.counts.assign(static_cast<size_t>(tilesX) * tilesY, 0u);
++
++    for (const Primitive &source : batch.prims)
++    {
++        const GSDrawState &state = *batch.states[source.state];
++        const auto &ctx = state.context;
++        const GSVertex *v = source.vertices;
++        const int ofx = ctx.xyoffset.ofx >> 4, ofy = ctx.xyoffset.ofy >> 4;
++        const int sx0 = ctx.scissor.x0, sx1 = ctx.scissor.x1, sy0 = ctx.scissor.y0, sy1 = ctx.scissor.y1;
++        GpuPrim p{};
++        p.state = source.state;
++        p.clut = source.clut >= 0 ? static_cast<uint32_t>(source.clut) : 0u;
++        if (state.prim.type == GS_PRIM_SPRITE)
++        {
++            int x0 = static_cast<int>(v[0].x) - ofx, y0 = static_cast<int>(v[0].y) - ofy;
++            int x1 = static_cast<int>(v[1].x) - ofx, y1 = static_cast<int>(v[1].y) - ofy;
++            if (x0 > x1)
++                std::swap(x0, x1);
++            if (y0 > y1)
++                std::swap(y0, y1);
++            const int width = std::max(1, x1 - x0), height = std::max(1, y1 - y0);
++            const int lastX = x0 + width - 1, lastY = y0 + height - 1;
++            if (lastX < sx0 || x0 > sx1 || lastY < sy0 || y0 > sy1)
++                continue;
++            p.kind = 1u;
++            p.min = packPoint(clampInt(x0, sx0, sx1), clampInt(y0, sy0, sy1));
++            p.max = packPoint(clampInt(lastX, sx0, sx1), clampInt(lastY, sy0, sy1));
++            p.a0 = static_cast<float>(x0);
++            p.a1 = static_cast<float>(y0);
++            p.b0 = static_cast<float>(width);
++            p.b1 = static_cast<float>(height);
++            float u0, v0, u1, v1;
++            if (state.prim.fst)
++            {
++                u0 = static_cast<float>(v[0].u >> 4);
++                v0 = static_cast<float>(v[0].v >> 4);
++                u1 = static_cast<float>(v[1].u >> 4);
++                v1 = static_cast<float>(v[1].v >> 4);
++            }
++            else
++            {
++                const float q0 = safeQ(v[0].q), q1 = safeQ(v[1].q);
++                const float w = static_cast<float>(state.textureWidth), h = static_cast<float>(state.textureHeight);
++                u0 = (v[0].s / q0) * w;
++                v0 = (v[0].t / q0) * h;
++                u1 = (v[1].s / q1) * w;
++                v1 = (v[1].t / q1) * h;
++            }
++            p.x2 = u0;
++            p.y2 = v0;
++            p.s[0] = u1 - u0;
++            p.t[0] = v1 - v0;
++            p.z[2] = static_cast<uint32_t>(v[1].z);
++            p.rgba[2] = packColor(v[1]);
++            p.fog = static_cast<uint32_t>(v[1].fog) << 16u;
++            g.add(p, tilesX);
++        }
++        else if (state.prim.type >= GS_PRIM_TRIANGLE)
++        {
++            float x[3], y[3];
++            for (int i = 0; i < 3; ++i)
++            {
++                x[i] = v[i].x - static_cast<float>(ofx);
++                y[i] = v[i].y - static_cast<float>(ofy);
++            }
++            const float denom = (y[1] - y[2]) * (x[0] - x[2]) + (x[2] - x[1]) * (y[0] - y[2]);
++            if (!(std::fabs(denom) >= 0.001f))
++                continue;
++            const float minX = std::min({x[0], x[1], x[2]}), maxXf = std::max({x[0], x[1], x[2]});
++            const float minY = std::min({y[0], y[1], y[2]}), maxYf = std::max({y[0], y[1], y[2]});
++            // Outside, the CPU still walks the scissor's edge and finds nothing inside the triangle.
++            if (maxXf < static_cast<float>(sx0) || minX > static_cast<float>(sx1 + 1) || maxYf < static_cast<float>(sy0) ||
++                minY > static_cast<float>(sy1 + 1))
++                continue;
++            p.min = packPoint(clampInt(static_cast<int>(std::floor(minX)), sx0, sx1), clampInt(static_cast<int>(std::floor(minY)), sy0, sy1));
++            p.max = packPoint(clampInt(static_cast<int>(std::ceil(maxXf)), sx0, sx1), clampInt(static_cast<int>(std::ceil(maxYf)), sy0, sy1));
++            p.inv = (denom < 0.0f ? -1.0f : 1.0f) * (1.0f / std::fabs(denom));
++            p.a0 = y[1] - y[2];
++            p.a1 = y[2] - y[0];
++            p.b0 = x[2] - x[1];
++            p.b1 = x[0] - x[2];
++            p.x2 = x[2];
++            p.y2 = y[2];
++            for (int i = 0; i < 3; ++i)
++            {
++                p.z[i] = static_cast<uint32_t>(v[i].z);
++                p.rgba[i] = packColor(v[i]);
++                p.fog |= static_cast<uint32_t>(v[i].fog) << (8 * i);
++                p.s[i] = state.prim.fst ? static_cast<float>(v[i].u) : v[i].s;
++                p.t[i] = state.prim.fst ? static_cast<float>(v[i].v) : v[i].t;
++                p.q[i] = v[i].q;
++            }
++            g.add(p, tilesX);
++        }
++        else
++        {
++            // Points and lines, pixel by pixel as DrawLine walks them; neither is ever textured.
++            const GSVertex &a = v[0], &b = state.prim.type == GS_PRIM_POINT ? v[0] : v[1];
++            int x0 = static_cast<int>(a.x) - ofx, y0 = static_cast<int>(a.y) - ofy;
++            const int x1 = static_cast<int>(b.x) - ofx, y1 = static_cast<int>(b.y) - ofy;
++            const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
++            const int steps = std::max({dx, -dy, 1});
++            int err = dx + dy;
++            for (int step = 0;; ++step)
++            {
++                if (x0 >= sx0 && x0 <= sx1 && y0 >= sy0 && y0 <= sy1)
++                {
++                    const float t = static_cast<float>(step) / static_cast<float>(steps);
++                    const auto mix = [&](uint8_t from, uint8_t to) { return static_cast<uint32_t>(clampInt(static_cast<int>(from + (to - from) * t), 0, 255)); };
++                    p.kind = 2u;
++                    p.min = p.max = packPoint(x0, y0);
++                    p.rgba[2] = state.prim.iip ? mix(a.r, b.r) | mix(a.g, b.g) << 8u | mix(a.b, b.b) << 16u | mix(a.a, b.a) << 24u : packColor(b);
++                    p.fog = mix(a.fog, b.fog) << 16u;
++                    p.z[2] = static_cast<uint32_t>(a.z + (b.z - a.z) * t);
++                    g.add(p, tilesX);
++                }
++                if (x0 == x1 && y0 == y1)
++                    break;
++                const int e2 = 2 * err;
++                if (e2 >= dy)
++                {
++                    err += dy;
++                    x0 += sx;
++                }
++                if (e2 <= dx)
++                {
++                    err += dx;
++                    y0 += sy;
++                }
++            }
++        }
++    }
++    if (g.pairs.empty())
++        return;
++
++    // The pages these primitives reach. Scissors often run a row past the picture, into pages that hold something
++    // else (palettes, say), and calling those written would have the CPU wait to read them back.
++    Pages writes;
++    {
++        uint32_t x1 = 0, y0 = UINT32_MAX, y1 = 0;
++        for (const GpuPrim &prim : g.prims)
++        {
++            x1 = std::max(x1, prim.max & 0xFFFFu);
++            y0 = std::min(y0, prim.min >> 16u);
++            y1 = std::max(y1, prim.max >> 16u);
++        }
++        bool depth = false;
++        for (const GSDrawState *state : batch.states)
++            depth = depth || !state->context.zbuf.zmask || ((state->context.test >> 17u) & 3u) >= 2u;
++        const uint32_t width = std::max<uint32_t>(target.frame.fbw, 1u);
++        for (uint32_t row = y0 / 32u; row <= y1 / 32u; ++row)
++            for (uint32_t column = 0; column <= x1 / 64u; ++column)
++            {
++                writes.set((target.frame.fbp + row * width + column) % 512u);
++                if (depth)
++                    writes.set((target.zbuf.zbp + row * width + column) % 512u);
++            }
++    }
++
++    // Tile headers, then each tile's primitives in drawing order.
++    g.headers.clear();
++    uint32_t first = 0;
++    for (uint32_t tile = 0; tile < g.counts.size(); ++tile)
++    {
++        const uint32_t count = g.counts[tile];
++        if (count == 0u)
++            continue;
++        g.headers.insert(g.headers.end(), {tile % tilesX | (tile / tilesX) << 16u, first, count});
++        g.counts[tile] = first;
++        first += count;
++    }
++    g.lists.resize(g.pairs.size());
++
++    const size_t primBytes = g.prims.size() * sizeof(GpuPrim);
++    const size_t stateBytes = (batch.states.size() * sizeof(GpuState) + 127u) / 128u * 128u;
++    const size_t clutBytes = batch.clutCount * 1024u;
++    const size_t headerBytes = g.headers.size() * 4u, listBytes = g.lists.size() * 4u;
++    // The states array is indexed from the start of the ring, so it begins at a multiple of its element.
++    const size_t size = primBytes + stateBytes + 384u + clutBytes + headerBytes + listBytes;
++    const size_t begin = g.reserve(size);
++    size_t offset = begin;
++    const size_t primAt = offset;
++    offset += primBytes;
++    const size_t stateAt = (offset + sizeof(GpuState) - 1u) / sizeof(GpuState) * sizeof(GpuState);
++    offset = (stateAt + batch.states.size() * sizeof(GpuState) + 15u) / 16u * 16u;
++    const size_t clutAt = offset;
++    offset += clutBytes;
++    const size_t headerAt = offset;
++    offset += headerBytes;
++    const size_t listAt = offset;
++    offset += listBytes;
++
++    for (const auto &[tile, prim] : g.pairs)
++        g.lists[g.counts[tile]++] = (static_cast<uint32_t>(primAt / sizeof(GpuPrim)) + prim) * 8u;
++    g.states.clear();
++    for (const GSDrawState *state : batch.states)
++        g.states.push_back(decode(*state));
++    for (GpuPrim &prim : g.prims)
++    {
++        const GpuState &state = g.states[prim.state];
++        prim.mode = state.mode;
++        prim.test = state.test;
++        prim.frameWrite = state.frameWrite;
++        prim.state += static_cast<uint32_t>(stateAt / sizeof(GpuState));
++        prim.clut = static_cast<uint32_t>(clutAt / 4u) + prim.clut * 256u;
++    }
++    std::memcpy(g.mapped + primAt, g.prims.data(), primBytes);
++    std::memcpy(g.mapped + stateAt, g.states.data(), g.states.size() * sizeof(GpuState));
++    if (clutBytes != 0u)
++        std::memcpy(g.mapped + clutAt, batch.cluts, clutBytes);
++    std::memcpy(g.mapped + headerAt, g.headers.data(), headerBytes);
++    std::memcpy(g.mapped + listAt, g.lists.data(), listBytes);
++    glCopyNamedBufferSubData(g.staging, g.ring, static_cast<GLintptr>(begin), static_cast<GLintptr>(begin), static_cast<GLsizeiptr>(offset - begin));
++
++    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
++    const Pages stale = (batch.reads | writes) & g.cpuNewer;
++    Impl::forRuns(stale, [&](uint32_t page, uint32_t count)
++                  {
++                      const size_t bytes = static_cast<size_t>(count) * kPageBytes;
++                      const size_t from = g.reserve(bytes);
++                      std::memcpy(g.mapped + from, g.cpu + page * kPageBytes, bytes);
++                      glCopyNamedBufferSubData(g.staging, g.vram, static_cast<GLintptr>(from), page * kPageBytes, static_cast<GLsizeiptr>(bytes));
++                  });
++    g.cpuNewer &= ~stale;
++    stats.uploadedPages += stale.count();
++    if (batch.snapshot)
++        Impl::forRuns(batch.reads, [&](uint32_t page, uint32_t count)
++                      { glCopyNamedBufferSubData(g.vram, g.copy, page * kPageBytes, page * kPageBytes, count * kPageBytes); });
++
++    glUseProgram(g.program);
++    const GLuint buffers[] = {g.vram, batch.snapshot ? g.copy : g.vram, g.table, g.ring, g.ring, g.ring};
++    glBindBuffersBase(GL_SHADER_STORAGE_BUFFER, 0, 6, buffers);
++    glUniform4ui(0, static_cast<GLuint>(headerAt / 4u), static_cast<GLuint>(listAt / 4u), 0u, 0u);
++    glUniform4ui(1, target.frame.fbp, target.zbuf.zbp, std::max<uint32_t>(target.frame.fbw, 1u), target.frame.psm == GS_PSM_CT24 ? 1u : 0u);
++    glUniform4ui(2, target.zbuf.psm == GS_PSM_Z24 ? 0x00FFFFFFu : 0xFFFFFFFFu, static_cast<GLuint>(tables().start[GS_PSM_CT32]), tables().depth, 0u);
++    const bool timed = g.timersUsed < kMaxTimers;
++    if (timed)
++        glBeginQuery(GL_TIME_ELAPSED, g.timers[g.timersUsed++]);
++    glDispatchCompute(static_cast<GLuint>(g.headers.size() / 3u), 1, 1);
++    if (timed)
++        glEndQuery(GL_TIME_ELAPSED);
++    g.gpuNewer |= writes;
++    ++stats.batches;
++    stats.prims += g.prims.size();
++    stats.tiles += g.headers.size() / 3u;
++    stats.tilePrims += g.lists.size();
++}
++}
++
++std::unique_ptr<GSGpuRaster> GSGpuRaster::Create(std::string &error)
++{
++    if (!gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress)) || !glDispatchCompute || !glBufferStorage || !glNamedBufferSubData)
++    {
++        error = "OpenGL 4.5 is not available";
++        return nullptr;
++    }
++    const GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
++    glShaderSource(shader, 1, &kShader, nullptr);
++    glCompileShader(shader);
++    auto self = std::make_unique<GLRaster>();
++    Impl &m = *self->m;
++    m.program = glCreateProgram();
++    glAttachShader(m.program, shader);
++    glLinkProgram(m.program);
++    GLint ok = 0;
++    glGetProgramiv(m.program, GL_LINK_STATUS, &ok);
++    if (!ok)
++    {
++        char log[4096] = {};
++        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
++        error = log;
++        glGetProgramInfoLog(m.program, sizeof(log), nullptr, log);
++        error += log;
++    }
++    glDeleteShader(shader);
++    if (!ok)
++        return nullptr;
++
++    const auto create = [](GLuint &buffer, size_t size, const void *data, GLbitfield flags)
++    {
++        glCreateBuffers(1, &buffer);
++        glNamedBufferStorage(buffer, static_cast<GLsizeiptr>(size), data, flags);
++    };
++    create(m.vram, GSMem::MEMORY_SIZE, nullptr, 0u);
++    create(m.copy, GSMem::MEMORY_SIZE, nullptr, 0u);
++    create(m.table, tables().words.size() * 4u, tables().words.data(), 0u);
++    create(m.ring, kRingBytes, nullptr, 0u);
++    const GLbitfield map = GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
++    create(m.staging, kRingBytes, nullptr, GL_MAP_WRITE_BIT | map);
++    create(m.readback, GSMem::MEMORY_SIZE, nullptr, GL_MAP_READ_BIT | map | GL_CLIENT_STORAGE_BIT);
++    m.mapped = static_cast<uint8_t *>(glMapNamedBufferRange(m.staging, 0, kRingBytes, GL_MAP_WRITE_BIT | map));
++    m.readMapped = static_cast<const uint8_t *>(glMapNamedBufferRange(m.readback, 0, GSMem::MEMORY_SIZE, GL_MAP_READ_BIT | map));
++    m.timers.resize(kMaxTimers);
++    glGenQueries(kMaxTimers, m.timers.data());
++    if (!m.mapped || !m.readMapped || glGetError() != GL_NO_ERROR)
++    {
++        error = "could not create the GPU buffers";
++        return nullptr;
++    }
++    return self;
++}
 diff --git a/ps2xRuntime/src/lib/gs/gs_record.cpp b/ps2xRuntime/src/lib/gs/gs_record.cpp
 new file mode 100644
-index 0000000..6626471
+index 0000000..b7e906b
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_record.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,250 @@
 +// Records what the GS thread executes and replays it outside the game (see RequestRecording).
 +#include "runtime/gs/gs_cpu_backend.h"
++#include "runtime/gs/gs_gpu_raster.h"
 +#include "runtime/gs/ps2_gs_memory.h"
 +
 +#include <chrono>
@@ -7909,7 +9124,8 @@ index 0000000..6626471
 +    recording.reset();
 +}
 +
-+uint64_t GSCpuBackend::Replay(const char *path, uint32_t threads, uint32_t passes, std::vector<double> &milliseconds, uint32_t &vblanks)
++uint64_t GSCpuBackend::Replay(const char *path, uint32_t threads, uint32_t passes, std::vector<double> &milliseconds, uint32_t &vblanks,
++                              GSGpuRaster *gpu, std::vector<std::vector<uint8_t>> *frames, std::vector<double> *gpuMilliseconds)
 +{
 +    std::vector<uint8_t> bytes;
 +    {
@@ -7932,6 +9148,7 @@ index 0000000..6626471
 +    std::vector<uint8_t> vram(GSMem::MEMORY_SIZE);
 +    backend.Initialize(vram.data(), static_cast<uint32_t>(vram.size()));
 +    backend.SetRasterThreads(threads);
++    backend.m_gpu = gpu;
 +    decltype(backend.m_clut) clut;
 +    decltype(backend.m_clutCbp) clutCbp;
 +    decltype(backend.m_transfer) transfer;
@@ -7978,6 +9195,13 @@ index 0000000..6626471
 +        backend.m_transferState = transferState;
 +        backend.m_uploadCarry = carry;
 +        backend.m_uploadCarryBytes = carryBytes;
++        if (gpu)
++        {
++            gpu->Attach(vram.data());
++            gpu->Finish();
++            gpu->TakeGpuMilliseconds();
++            backend.m_gpuCaptures = pass == 0u;
++        }
 +        const auto begin = std::chrono::steady_clock::now();
 +        for (CommandPacket &packet : packets)
 +        {
@@ -7988,6 +9212,8 @@ index 0000000..6626471
 +            {
 +                if (command.kind != Command::Kind::CaptureFrame)
 +                    continue;
++                if (frames)
++                    frames->push_back(backend.m_capturedVram);
 +                for (size_t i = 0; i < backend.m_capturedVram.size(); i += 8u)
 +                {
 +                    uint64_t word = 0;
@@ -7998,8 +9224,12 @@ index 0000000..6626471
 +            }
 +        }
 +        backend.FlushNow();
++        if (gpu)
++            gpu->Finish();
 +        if (pass != 0u)
 +            milliseconds.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
++        if (gpu && gpuMilliseconds && pass != 0u)
++            gpuMilliseconds->push_back(gpu->TakeGpuMilliseconds());
 +    }
 +    return hash;
 +}
