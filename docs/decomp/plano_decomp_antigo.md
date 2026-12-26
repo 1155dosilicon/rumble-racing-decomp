@@ -1,4 +1,4 @@
-> **STATUS: PAUSADA** — Este plano de decompilação matching foi congelado em favor do plano de recompilação estática em `PLANO_RECOMP.md`. O trabalho existente em `pilot/`, `src/`, `tools/build.py` e `progresso/` é mantido como referência, mas não deve ser continuado.
+> **STATUS: PAUSADA** — Este plano de decompilação matching foi congelado em favor do plano de recompilação estática em `docs/notas/PLANO_RECOMP.md`. O trabalho existente em `pilot/`, `src/`, `tools/build.py` e `progresso/` é mantido como referência, mas não deve ser continuado.
 
 RUMBLE RACING (PS2, SLUS-201.74): PLANO
 

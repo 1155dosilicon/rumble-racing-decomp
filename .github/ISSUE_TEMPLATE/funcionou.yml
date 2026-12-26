@@ -1,0 +1,30 @@
+name: Contar como rodou no meu PC
+description: Funcionou bem, ou ficou lento? Ajuda a saber em quais PCs o jogo roda.
+body:
+  - type: input
+    attributes:
+      label: Seu PC
+      description: Processador, placa de vídeo, memória e versão do Windows.
+      placeholder: Ryzen 5 3600, GTX 1660, 16 GB, Windows 11
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versão
+      placeholder: 0.1.0-alpha
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Velocidade
+      options:
+        - Boa o tempo todo
+        - Cai em alguns momentos
+        - Lenta quase sempre
+        - Não abriu
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: O que você testou
+      description: Pistas, modos, controle usado e quanto tempo levou a instalação. Não anexe arquivos do jogo.

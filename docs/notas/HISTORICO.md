@@ -188,7 +188,7 @@ Os prints e logs citados são locais e não estão no repositório.
   - **Memória:** o heap parava em `0x1F00000`, o pool principal do jogo ocupava tudo e o buffer de som não cabia, então o jogo mandava o driver encerrar. O limite agora é `0x1FC0000`, e os pools internos do runtime foram para a área do kernel (`0x80000`–`0xB1000`).
   - **Abaixo de 60 vsyncs/s:** o SPU2 produz menos de 48000 amostras/s e havia 2 a 5 cortes de som por segundo. `Spu2TimeStretcher` alonga o som sem mudar o tom: zero cortes medidos entre 40 e 60 vsyncs/s.
   - **Verificado no jogo:** som no menu e na corrida, buzina visível no espectrograma, pausa, saída para o menu e segunda corrida. Ainda não foi ouvido por uma pessoa.
-  - `tools/testes_runtime.sh` roda as suítes: IOP 5/5, `ps2x_tests` 545/550 (falhas conhecidas listadas em `docs/ESTADO.md`).
+  - `tools/testes_runtime.sh` roda as suítes: IOP 5/5, `ps2x_tests` 545/550 (falhas conhecidas listadas em `docs/notas/ESTADO.md`).
 - **Correção #20 — Desempenho: thread EE deixa de ser o gargalo:**
   - Motivo: o usuário notou o som desacelerando em partes da pista (abaixo de 60 vsyncs/s o som é alongado).
   - `UNPACK` do VIF1 com caminhos especializados, inclusive com máscara (~16% → ~5% da thread EE), testado contra um modelo de referência.
@@ -226,5 +226,5 @@ Os prints e logs citados são locais e não estão no repositório.
   - **Power-ups:** as quedas vêm de efeitos transparentes sobrepostos, não de um tipo só. Texturas decodificadas antes do desenho e AVX: 12% e 20% menos tempo nas gravações dos piores momentos, com imagem idêntica.
   - Testes: `ps2x_tests` 553/558 (as mesmas 5 falhas). O teste novo do cache de texturas falha quando a conferência da VRAM ou a da paleta é retirada; o da thread de pacotes agora cobre as leituras adiadas.
   - Ferramentas: `medir.sh lento` com o piloto novo e as esperas de cada thread; `memoria.py`; gravação e replay do GS.
-- **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/ESTADO.md`, "Pistas".
+- **Pistas liberadas (22/12/2026):** `tools/teste_jogo/liberar_pistas.py` abre as 15 pistas no save, sem mexer no resto. Corrida curta em todas (`medir.sh pistas`): nenhuma travou; médias de 58,6 a 60,0 vsyncs/s. Formato do save e detalhes em `docs/notas/ESTADO.md`, "Pistas".
 - **Memory card (sem bug):** `save data was not found` significa cartão presente e vazio. Salvar em `Game Options → Load and Save → Memory Card (PS2) → Save` funciona, e o save é carregado no boot seguinte.

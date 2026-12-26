@@ -1,6 +1,6 @@
 # Estado atual
 
-Atualizado em 26/12/2026. O que foi feito, em ordem, está em `HISTORICO.md`; como compilar do zero, no `README.md`.
+Atualizado em 26/12/2026. O que foi feito, em ordem, está em `HISTORICO.md`; como compilar do zero, em `docs/COMPILAR.md`.
 O caminho ativo é a recompilação estática. A decompilação antiga está pausada (`docs/decomp/`, `progresso/`).
 
 ## Onde estamos

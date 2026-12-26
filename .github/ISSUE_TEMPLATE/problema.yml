@@ -1,0 +1,52 @@
+name: Relatar um problema
+description: Algo deu errado ao instalar ou jogar.
+labels: ["bug"]
+body:
+  - type: checkboxes
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Não anexei a imagem do disco, a pasta do jogo nem links para baixá-los.
+          required: true
+  - type: dropdown
+    attributes:
+      label: Quando aconteceu
+      options:
+        - Instalando
+        - Abrindo o jogo
+        - Nos menus
+        - Em uma corrida
+        - Salvando ou carregando
+        - Outro momento
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: O que aconteceu
+      description: O que você viu e o que esperava. Se foi em uma corrida, diga a pista, o carro e o modo. Acontece sempre?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versão
+      description: Está no nome do instalador.
+      placeholder: 0.1.0-alpha
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Seu PC
+      description: Processador, placa de vídeo, memória e versão do Windows.
+      placeholder: Ryzen 5 3600, GTX 1660, 16 GB, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Log
+      description: >-
+        Arraste o rumble_log.txt da pasta do jogo, copiado antes de abrir o jogo de novo. Se foi na instalação, o
+        instalacao.log. Ele pode mostrar o seu nome de usuário do Windows; apague antes, se quiser.
+  - type: textarea
+    attributes:
+      label: Fotos ou vídeo
+      description: Opcional. Ajuda muito em defeitos de imagem.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monta o instalador para distribuir, sem nada do jogo. Uso (com o jogo ja compilado, ver README.md):
+"""Monta o instalador para distribuir, sem nada do jogo. Uso (com o jogo ja compilado, ver docs/COMPILAR.md):
   python tools/instalador/montar_instalador.py VERSAO      ex.: 0.1.0-alpha
 Saida: build/instalador/RumbleRacing-VERSAO-Instalador.exe. Do compilador vai so o que a compilacao do jogo abre."""
 import hashlib

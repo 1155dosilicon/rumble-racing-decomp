@@ -36,7 +36,7 @@ Referências úteis:
 - Cada etapa só termina quando o **critério de pronto** foi verificado de verdade (rodando).
 - Mudanças no PS2Recomp ficam como **patches ou fork próprio**, documentados,
   para poder atualizar a base depois.
-- Atualizar `docs/HISTORICO.md` ao fim de cada etapa (o que foi feito, o que quebrou, próximo passo).
+- Atualizar `docs/notas/HISTORICO.md` ao fim de cada etapa (o que foi feito, o que quebrou, próximo passo).
 
 ## Etapas
 
