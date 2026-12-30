@@ -14,6 +14,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import mwobj
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WIBO = ROOT / "tools/wibo"
 VA = 0x100000
@@ -81,6 +84,8 @@ def disasm(data, vram):
 
 
 def main():
+    if sys.platform == "win32":
+        sys.exit(mwobj.NO_COMPILER)
     rom = (ROOT / "disc/SLUS_201.74.rom").read_bytes()
     show = int(sys.argv[2], 16) if len(sys.argv) > 2 and sys.argv[1] == "-v" else None
     cases = sorted((ROOT / "pilot/cases").glob("*.c"))

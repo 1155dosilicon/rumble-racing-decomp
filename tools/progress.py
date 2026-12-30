@@ -55,7 +55,7 @@ def main():
     for r in ranges:
         p = per[r[0]]
         out.append(f"{r[0]:6} {r[1]:9} {r[2]:10} {r[3]:11} {p[2]:4}/{p[0]:<5} {p[3]:7}/{p[1]:<7} {pct(p[3], p[1]):5.1f}%")
-    wip = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "pilot/wip").rglob("*.c"))
+    wip = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "pilot/wip").rglob("*.c"))
     out += ["", f"EM ABERTO: {len(wip)} arquivos em pilot/wip"]
     log = ROOT / "progresso/casadas.log"
     if log.exists():

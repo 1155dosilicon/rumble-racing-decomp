@@ -1,0 +1,25 @@
+name: temp-setup
+on:
+  push:
+    branches: [setup-decomp-windows]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/setup_pilot.sh
+      - run: git diff --stat
+      - name: Compila src/ com o wibo
+        run: |
+          .venv/bin/python - <<'PY'
+          import sys, pathlib, concurrent.futures as cf
+          sys.path.insert(0, "tools")
+          import mwobj, run_pilot
+          src = sorted(pathlib.Path("src").glob("*.c"))
+          with cf.ThreadPoolExecutor() as ex:
+              res = list(ex.map(lambda s: mwobj.compile_unit(s.resolve(), mwobj.ROOT / "build/ci" / (s.stem + ".o")), src))
+          bad = [(s.name, m) for s, (ok, m) in zip(src, res) if not ok]
+          print(len(src), "unidades,", len(bad), "falhas", bad[:3])
+          sys.exit(bool(bad))
+          PY

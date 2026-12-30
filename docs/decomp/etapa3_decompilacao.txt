@@ -80,6 +80,14 @@ REFAZER TUDO A PARTIR DE UM DISCO EXTRAIDO
     -scriptPath tools -postScript ExportPseudo.java $PWD/build/ghidra_r5900 0x001201f0 0x001d8000
   .venv/bin/python tools/build.py
 
+NO WINDOWS
+  Rode no Git Bash, com o uv instalado. O Python do projeto e .venv/Scripts/python.exe, no lugar de
+  .venv/bin/python e de python3.
+  Funcionam: setup_pilot.sh, splat, classify_functions.py, show.py, progress.py e "build.py --asm", que
+  remonta o jogo so do assembly e confere o SHA-1 (IGUAL duas vezes em 2026-12-30).
+  Nao funcionam: match.py, run_pilot.py e build.py sem --asm. Eles usam o compilador MW 2.4, que no
+  Windows exige licenca da Metrowerks. O caminho usado aqui e o Linux, com o wibo.
+
 EM ABERTO
 - C ou C++: ha chamadas com forma de vtable (lw v0, 0xC(s2); lw v0, 4(v0); jalr v0). Struct em C gera o
   mesmo codigo. Se algo so bater como C++, anote.

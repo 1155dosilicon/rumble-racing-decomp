@@ -10,6 +10,7 @@ import pathlib
 import re
 import struct
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 VA, GP = 0x100000, 0x1F16F0
@@ -20,11 +21,14 @@ CFLAGS = ["-c", "-O4,p", "-Iinclude", "-sdatathreshold", "4096"]
 NAMED_SYMBOLS = {"fptoui": 0x1200A8}
 NAME_ADDR = re.compile(r"(?:func|D)_([0-9A-F]{8})")
 R_32, R_26, R_HI16, R_LO16, R_GPREL16 = 2, 4, 5, 6, 7
+NO_COMPILER = "o compilador MW 2.4 so roda aqui no Linux, com o wibo (no Windows ele exige licenca). Veja docs/decomp/etapa3"
 DATA_SECTIONS = (".rodata", ".data", ".sdata", ".sbss", ".bss")
 
 
 def compile_unit(source, obj):
     """Compila; devolve (ok, mensagens). Roda a partir da raiz para -Iinclude valer."""
+    if sys.platform == "win32":
+        return False, NO_COMPILER
     obj = pathlib.Path(obj)
     obj.parent.mkdir(parents=True, exist_ok=True)
     obj.unlink(missing_ok=True)

@@ -5,6 +5,7 @@ Cada funcao func_XXXXXXXX definida em src/*.c substitui a de mesmo nome no assem
 os 108 bytes soltos do cabecalho vem do disco do proprio usuario (disc/); nada disso entra no git.
 
 Uso: python3 tools/build.py        (rode antes: .venv/bin/python -m splat split config/rumble.yaml)
+     python3 tools/build.py --asm  so o assembly, sem src/: nao precisa do compilador MW e roda no Windows
 """
 import concurrent.futures
 import hashlib
@@ -19,7 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import mwobj
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BIN = "tools/binutils/mips-ps2-decompals-"
+BIN = str(ROOT / "tools/binutils/mips-ps2-decompals-")
 VA, DATA_START = 0x100000, 0x1D8000
 ROM_SIZE, BSS_SIZE = 0xEEF80, 0x5C080
 SHA1_ROM = "2f9c232f9825155dc68fc39323a8c51ae43ef7dc"
@@ -94,14 +95,14 @@ def link(chunks, c_objs):
     (ROOT / "disc/main_data.bin").write_bytes((ROOT / "disc/SLUS_201.74.rom").read_bytes()[DATA_START - VA:])
     run(BIN + "as", "-EL", "-march=r5900", "-mabi=eabi", "-o", OUT / "assets/main_data.o", data_s)
 
-    placed = sorted((addr, f"{obj.relative_to(ROOT)}(.text)") for addr, obj in chunks)
+    placed = sorted((addr, f"{obj.relative_to(ROOT).as_posix()}(.text)") for addr, obj in chunks)
     undefined, overlays = set(), ""
     defined, local_funcs = set(), set()
     for source, obj_path in c_objs:
         obj = mwobj.Obj(obj_path)
         for name, _shndx, _size in obj.functions():
             addr = int(mwobj.NAME_ADDR.fullmatch(name).group(1), 16)
-            placed.append((addr, f"{obj_path.relative_to(ROOT)}(.text.{name})"))
+            placed.append((addr, f"{obj_path.relative_to(ROOT).as_posix()}(.text.{name})"))
             defined.add(name)
             if name in obj.local_functions():
                 local_funcs.add(name)
@@ -112,7 +113,7 @@ def link(chunks, c_objs):
                 sys.exit(f"{source.name}: secao {section} sem endereco")
             # Os bytes compilados caem sobre os do disco; se forem outros, o SHA-1 acusa
             overlays += (f"    .ov{len(overlays)} {data_addr[section]:#x} : AT({data_addr[section] - VA:#x})\n"
-                         f"    {{ {obj_path.relative_to(ROOT)}({section}) }}\n")
+                         f"    {{ {obj_path.relative_to(ROOT).as_posix()}({section}) }}\n")
     placed.sort()
     body = "".join(f"        . = {addr - VA:#x};\n        {what};\n" for addr, what in placed)
     # Funcao static em C continua visivel para o assembly que ainda a chama
@@ -165,7 +166,7 @@ def make_elf(rom):
 
 
 def main():
-    sources = sorted((ROOT / "src").glob("*.c"))
+    sources = [] if "--asm" in sys.argv else sorted((ROOT / "src").glob("*.c"))
     (OUT / "src").mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor() as pool:
         objs = list(pool.map(compile_c, sources))

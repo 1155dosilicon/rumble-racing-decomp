@@ -1,0 +1,27 @@
+6091f1b2e9ad485571aee999dc1416e11586712ae45efc7229e83c934555a81f  tools/binutils/mips-ps2-decompals-addr2line.exe
+7a4cf10f5d94addb61b178b2cd04a691e18b5dfda560c4ecae6c8e7cfbdfd4fd  tools/binutils/mips-ps2-decompals-ar.exe
+0bc51ced2206339904c2da7c32da5cd3715fd43cf2dfcf8a79b78a40edbb0bb5  tools/binutils/mips-ps2-decompals-as.exe
+a59de89a10f3af9c4279dc3abcd2a2a3ea9b5524f2409c137c54c44df29596f3  tools/binutils/mips-ps2-decompals-c++filt.exe
+ed863356f8e3d70e8a6d9d4e7dd9f6395369a23cf2e4dca478e5cca6ae920a52  tools/binutils/mips-ps2-decompals-elfedit.exe
+e2152fdb1a6f1f960d9a7ae551541edb8a8cb4e72bc2067975b161a595295096  tools/binutils/mips-ps2-decompals-ld.exe
+782b78d9edbd98d9392d6d441a7cf430084cea0d29d0e8ad9c7239abb154a0d3  tools/binutils/mips-ps2-decompals-nm.exe
+25b662d515cc3d71a2400a7e3eec86e3e49bea62c15eca33dfc4494ccf6f536d  tools/binutils/mips-ps2-decompals-objcopy.exe
+a63de135cc19bec7710fbdf26b07abaea124dc90d8ae929d124b215aa217b5e6  tools/binutils/mips-ps2-decompals-objdump.exe
+8d8488e9e3874030ed0eadfca33b0242f56fccdcdb255c3590a82ceb8fe6f9e5  tools/binutils/mips-ps2-decompals-ranlib.exe
+2346439dd20c35a4e2e9ec6936ef8a3d0eed73425b35412c222a0023e55c34be  tools/binutils/mips-ps2-decompals-readelf.exe
+1463e862eca12e705e3f684718bb4de7a5e8b8ebba442ead79e813cad5b7bf59  tools/binutils/mips-ps2-decompals-size.exe
+f6027c72c910214786ed3d4e480a3e012e72b7aab32cbc918106250ffed3f9df  tools/binutils/mips-ps2-decompals-strings.exe
+a6d279e4602990a9bdf91486300b342fd12508eb6c634fc72685a1760516e052  tools/binutils/mips-ps2-decompals-strip.exe
+colorama==0.4.6
+crunch64==0.6.2
+intervaltree==3.1.0
+n64img==0.3.3
+pygfxd==1.0.5
+pylibyaml==0.1.0
+pypng==0.20220715.0
+pyyaml==6.0.3
+rabbitizer==1.16.2
+sortedcontainers==2.4.0
+spimdisasm==1.43.0
+splat64==0.50.1
+tqdm==4.67.1
